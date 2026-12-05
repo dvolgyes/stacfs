@@ -1993,6 +1993,16 @@ if fuse_version_major == 3:
     fuse_fill_dir_t = _types.fuse_fill_dir_t
     fuse_readdir_flags = _types.fuse_readdir_flags
 
+FUSE_FILL_DIR_PLUS = 1 << 1
+
+
+def supports_readdir_plus(fuse_version: tuple[int, int, int]) -> bool:
+    '''
+    Whether the high-level readdir of this libfuse keeps the attributes of FUSE_FILL_DIR_PLUS entries.
+    Before 3.17.1, entries filled with offset 0 lost them (libfuse #896) or carried junk (libfuse #1088).
+    '''
+    return fuse_version >= (3, 17, 1)
+
 
 # Some platforms, like macOS 15, define ENOATTR and ENODATA with different values.
 # For missing xattrs, errno is set to the ENOATTR value (e.g. in getxattr and removexattr).
@@ -2252,6 +2262,10 @@ class FUSE:
         self.__critical_exception: Optional[BaseException] = None
 
         self.use_ns = getattr(self.operations, 'use_ns', False)
+        self.readdir_plus = getattr(self.operations, 'use_readdir_plus', False)
+        if self.readdir_plus and not supports_readdir_plus(_context.fuse_version):
+            log.warning("readdirplus needs libfuse 3.17.1 or newer; entries go out without attributes.")
+            self.readdir_plus = False
         if not self.use_ns:
             warnings.warn(
                 'Time as floating point seconds for utimens is deprecated!\n'
@@ -2732,11 +2746,10 @@ class FUSE:
 
         encountered_non_zero_offset = False
         for item in items:
-            # Only st_mode and st_ino are forwarded. Reset both here because str, int, and partial dict entries can
-            # follow each other, so a per-branch reset would still leave one of them stale.
-            st.st_mode = 0
-            st.st_ino = 0
+            # Reset every field because full, partial, int, and str entries can follow each other.
+            ctypes.memset(ctypes.byref(st), 0, ctypes.sizeof(st))
             has_stat = False
+            fill_flags = 0
             if isinstance(item, str):
                 has_stat = True
                 name = item
@@ -2750,6 +2763,12 @@ class FUSE:
                 if isinstance(attrs, int):
                     st.st_mode = attrs
                     has_stat = True
+                elif isinstance(attrs, dict) and self.readdir_plus and not attrs.keys() <= {'st_mode', 'st_ino'}:
+                    # With use_readdir_plus, a dict with more than st_mode and st_ino is the complete getattr
+                    # result. libfuse sends it with the entry, and the kernel caches it without a LOOKUP.
+                    set_st_attrs(st, attrs, use_ns=self.use_ns)
+                    has_stat = True
+                    fill_flags = FUSE_FILL_DIR_PLUS
                 elif isinstance(attrs, dict):
                     # Only the mode and ino (if use_ino is True) are used! The caller may skip everything else.
                     # See the members in the fuse_dirent Linux kernel struct. Only those can be used, I think.
@@ -2764,7 +2783,7 @@ class FUSE:
                 if filler(buf, encoded_name, st if has_stat else None, offset) != 0:  # type: ignore
                     break
             elif fuse_version_major == 3:
-                if filler(buf, encoded_name, st if has_stat else None, offset, 0) != 0:
+                if filler(buf, encoded_name, st if has_stat else None, offset, fill_flags) != 0:
                     break
 
         if encountered_non_zero_offset and not use_readdir_with_offset:
@@ -2776,8 +2795,8 @@ class FUSE:
         return self._readdir(path, buf, filler, offset, fip)
 
     def readdir_fuse_3(self, path: Optional[bytes], buf, filler, offset: int, fip: fuse_fi_p, flags: int) -> int:
-        # TODO if bit 0 (FUSE_READDIR_PLUS) is set in flags, then we might want to gather more metadata
-        #      and return it in "filler" with bit 1 (FUSE_FILL_DIR_PLUS) being set.
+        # FUSE_FILL_DIR_PLUS entries are valid for READDIR, too, so flags is not needed: libfuse stores them
+        # in its buffered list in offset-0 mode, and that list also serves later READDIRPLUS requests.
         # Ignore raw_fi
         return self._readdir(path, buf, filler, offset, fip)
 

@@ -1,0 +1,243 @@
+"""The read callbacks of the mount (§10, §11, §12)."""
+
+import os
+from collections.abc import Callable
+from errno import EACCES, EBADF, EINVAL, EISDIR, ENOTDIR, EROFS
+from typing import ClassVar
+
+from mfusepy import FuseOSError
+
+from stacfs.fs.guard import Guard
+from stacfs.fs.handles import Handles
+from stacfs.fs.ino import ino
+from stacfs.fs.lookup import lookup
+from stacfs.fs.refusals import Refusals
+from stacfs.fs.stat import stat
+from stacfs.nodes.blob import Blob
+from stacfs.nodes.folder import Folder
+from stacfs.nodes.link import Link
+from stacfs.nodes.mount import Mount
+from stacfs.nodes.payload import Payload
+
+type Entry = tuple[str, dict[str, int], int]
+
+
+class Stacfs(Refusals):
+    """The FUSE operations of one mount.
+
+    Every callback resolves its path through the node layer, except the
+    callbacks by handle: after ``open``, ``read`` uses the opened node.
+
+    :ivar use_ns: Times are integer nanoseconds (mfusepy).
+    :ivar flag_nullpath_ok: Callbacks by handle accept no path (mfusepy).
+    :ivar _mount: The mount state.
+    :ivar _handles: Open files: the node and its inode number.
+    :ivar _owner: The user and group IDs that own every entry.
+    :ivar _mtime: The modification time of every entry, in nanoseconds.
+    :ivar _close: Releases clients and caches at ``destroy``.
+    """
+
+    use_ns: ClassVar[bool] = True
+    flag_nullpath_ok: ClassVar[bool] = True
+
+    _mount: Mount
+    _handles: Handles[tuple[Blob | Payload, int]]
+    _owner: tuple[int, int]
+    _mtime: int
+    _close: Callable[[], None]
+
+    def __init__(
+        self,
+        mount: Mount,
+        *,
+        owner: tuple[int, int],
+        mtime: int,
+        close: Callable[[], None],
+    ) -> None:
+        """Create the operations.
+
+        Args:
+            mount: The mount state.
+            owner: The user and group IDs that own every entry.
+            mtime: The modification time of every entry, in nanoseconds.
+            close: Releases clients and caches at ``destroy``.
+        """
+        self._mount = mount
+        self._handles = Handles()
+        self._owner = owner
+        self._mtime = mtime
+        self._close = close
+
+    def getattr(self, path: str | None, fh: int | None) -> dict[str, int]:
+        """Return the attributes of a path or an open file.
+
+        Args:
+            path: The path; ``None`` when only the handle is known.
+            fh: The open file, if any; it wins over the path.
+
+        Returns:
+            The ``stat`` fields.
+
+        Raises:
+            FuseOSError: ``EBADF`` for a closed handle without a path; the
+                errno of the lookup.
+        """
+        with Guard(self._mount.log, path):
+            opened = None if fh is None else self._handles.get(fh)
+            if opened is None:
+                if path is None:
+                    raise FuseOSError(EBADF)
+                opened = lookup(self._mount, path)
+            return stat(*opened, self._owner, self._mtime)
+
+    def readdir_with_offset(self, path: str, offset: int, fh: int) -> list[Entry]:
+        """Return the entries of a directory after ``offset``.
+
+        Args:
+            path: The directory.
+            offset: The offset of the last entry already returned; ``0`` at first.
+            fh: Unused; directories have no handles.
+
+        Returns:
+            Name, inode, and offset of each entry.
+
+        Raises:
+            FuseOSError: ``ENOTDIR`` for a file; the errno of the lookup.
+        """
+        del fh
+        with Guard(self._mount.log, path):
+            node, number = lookup(self._mount, path)
+            if not isinstance(node, Folder):
+                raise FuseOSError(ENOTDIR)
+            base = path.rstrip("/")
+            entries = [(".", {"st_ino": number}, 1), ("..", {}, 2)]
+            entries += [
+                (name, {"st_ino": ino(f"{base}/{name}")}, index)
+                for index, name in enumerate(node.names(), start=3)
+            ]
+            return entries[offset:]
+
+    def access(self, path: str, amode: int) -> int:
+        """Check access: write only to writable directories, execute only to directories.
+
+        Args:
+            path: The path.
+            amode: The ``os.access`` mode bits.
+
+        Returns:
+            ``0`` when allowed.
+
+        Raises:
+            FuseOSError: ``EACCES`` when refused; the errno of the lookup.
+        """
+        with Guard(self._mount.log, path):
+            node, _ = lookup(self._mount, path)
+            folder = isinstance(node, Folder)
+            if amode & os.W_OK and not (folder and node.writable):
+                raise FuseOSError(EACCES)
+            if amode & os.X_OK and not folder:
+                raise FuseOSError(EACCES)
+            return 0
+
+    def open(self, path: str, flags: int) -> int:
+        """Open a file for reading.
+
+        Args:
+            path: The file.
+            flags: The ``open`` flags.
+
+        Returns:
+            The new handle.
+
+        Raises:
+            FuseOSError: ``EROFS`` for writing, ``EISDIR`` for a directory,
+                ``EINVAL`` for a symlink; the errno of the lookup.
+        """
+        with Guard(self._mount.log, path):
+            if flags & os.O_ACCMODE != os.O_RDONLY:
+                raise FuseOSError(EROFS)
+            node, number = lookup(self._mount, path)
+            if isinstance(node, Folder):
+                raise FuseOSError(EISDIR)
+            if isinstance(node, Link):
+                raise FuseOSError(EINVAL)
+            return self._handles.add((node, number))
+
+    def read(self, path: str | None, size: int, offset: int, fh: int) -> bytes:
+        """Return bytes of an open file.
+
+        Args:
+            path: The file, for the error log; ``None`` when unknown.
+            size: The most bytes to return.
+            offset: The position of the first byte.
+            fh: The open file.
+
+        Returns:
+            The bytes; fewer at the end of the file.
+
+        Raises:
+            FuseOSError: ``EBADF`` for a closed handle; the errno of the data read.
+        """
+        with Guard(self._mount.log, path):
+            opened = self._handles.get(fh)
+            if opened is None:
+                raise FuseOSError(EBADF)
+            match opened[0]:
+                case Blob(data=data):
+                    return data[offset : offset + size]
+                case Payload(url=url, size=total):
+                    return self._mount.reader.read(url, offset, size, total)
+
+    def release(self, path: str | None, fh: int) -> int:
+        """Close an open file.
+
+        Args:
+            path: Unused.
+            fh: The open file.
+
+        Returns:
+            ``0``.
+        """
+        del path
+        self._handles.drop(fh)
+        return 0
+
+    def readlink(self, path: str) -> str:
+        """Return the target of a symlink.
+
+        Args:
+            path: The symlink.
+
+        Returns:
+            The relative target.
+
+        Raises:
+            FuseOSError: ``EINVAL`` for an entry that is no symlink; the errno
+                of the lookup.
+        """
+        with Guard(self._mount.log, path):
+            node, _ = lookup(self._mount, path)
+            if not isinstance(node, Link):
+                raise FuseOSError(EINVAL)
+            return node.target
+
+    def statfs(self, path: str) -> dict[str, int]:
+        """Describe a synthetic read-mostly device.
+
+        Args:
+            path: Unused.
+
+        Returns:
+            The ``statvfs`` fields.
+        """
+        del path
+        return {"f_bsize": 4096, "f_frsize": 4096, "f_namemax": 255}
+
+    def destroy(self, path: str) -> None:
+        """Release clients and caches when the mount ends.
+
+        Args:
+            path: Unused.
+        """
+        del path
+        self._close()

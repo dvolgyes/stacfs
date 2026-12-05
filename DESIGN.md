@@ -1494,6 +1494,9 @@ Each one is a candidate for a change of the code or of the text.
 - The CDSE `$value` download with the bearer token, and a Nodes listing without a token (D32), have no automated test; the product tree was observed against the live service.
 - The CDSE product tree uses its own fetcher without credentials; its per-host concurrency limit is counted apart from the main fetcher.
 - A data object that answers 404 or 410 stays absent for the size lifetime (`item_ttl_seconds`, default 3600 s).
+- The zip cache concurrency (§8.7) is model-checked in `docs/tla/ZipCache.tla` with small bounds: 2 or 3 readers, 2 zips, 1 or 2 members.
+  Idle drops are covered only by random simulation.
+  The model found two defects, now fixed: a byte reservation leak when a `.part` file cannot be created, and a lost wakeup when an open drops an idle zip.
 - The NBS zip directory was checked against the live service once (2026-12-05): the central directory of an 844 MB product (95 files) loaded in 0.15 s, and the smallest member read byte-exact.
 
 ---

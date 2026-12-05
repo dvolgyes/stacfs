@@ -1,0 +1,15 @@
+"""Reserved names of the namespace (§3, §5.6)."""
+
+META = ".stac"
+RESULT_FILES = frozenset(
+    {
+        "filter.json",
+        "status.json",
+        "count.txt",
+        "context.json",
+        "results.tsv",
+        "results.geojson",
+    }
+)
+NEXT, PREV, PAGES = "@next", "@prev", "@page"
+MAX_PAGE = 9999

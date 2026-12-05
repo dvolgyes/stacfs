@@ -127,6 +127,13 @@ def main(
 ) -> None:
     """Add a tested ``requires_account`` column to the collection TSV on stdin.
 
+    Args:
+        url: STAC API root.
+        sas: SAS API root.
+        timeout: Seconds per request.
+        logfile: Also write diagnostics to this file.
+        loglevel: Diagnostic level.
+
     Raises:
         click.ClickException: If stdin lacks the ``id``, ``account`` or
             ``advertised_account`` column.

@@ -1,0 +1,43 @@
+[project]
+name = "stacfs"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+authors = [{ name = "David Völgyes", email = "dvolgyes@deepconv.ai" }]
+dependencies = [
+  "click>=8.4.2",
+  "fsspec>=2026.9.0",
+  "httpx2>=2.5.0",
+  "loguru>=0.7.3",
+  "mfusepy>=3.1.1",
+  "python-dotenv>=1.2.4",
+  "ruamel-yaml>=0.19.1",
+]
+
+[dependency-groups]
+dev = [
+  "coverage>=7.14.3",
+  "hypothesis>=6.170.28",
+  "pytest>=9.1.1",
+  "pytest-cov>=7.1.0",
+  "pytest-xdist>=3.8.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.25,<0.12.0"]
+build-backend = "uv_build"
+
+[tool.pydoclint]
+style = "google"
+allow-init-docstring = true
+check-class-attributes = false
+arg-type-hints-in-docstring = false
+check-return-types = false
+
+[tool.pyrefly]
+python-interpreter-path = ".venv/bin/python"
+
+[tool.uv.build-backend]
+module-name = "stacfs"
+module-root = ""

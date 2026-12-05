@@ -136,6 +136,12 @@ def main(*, url: str, timeout: float, logfile: str | None, loglevel: str) -> Non
     Diagnostics go to stderr. A repeated page URL ends the walk through the
     ``next`` links.
 
+    Args:
+        url: STAC API root.
+        timeout: Seconds per request.
+        logfile: Also write diagnostics to this file.
+        loglevel: Diagnostic level.
+
     Raises:
         click.BadParameter: If the API root is not an http or https URL.
         click.ClickException: If the collection list has more than

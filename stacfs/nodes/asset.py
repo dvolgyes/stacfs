@@ -1,0 +1,55 @@
+"""Asset directories: ``assets/{key}/`` of a collection or an item (§3, §8)."""
+
+from collections.abc import Mapping
+from errno import ENOENT
+
+from stacfs.assets.mime import extension
+from stacfs.errors import StacError
+from stacfs.nodes.blob import Blob
+from stacfs.nodes.fetched import fetched
+from stacfs.nodes.folder import Folder
+from stacfs.nodes.mount import Mount
+from stacfs.nodes.node import Node
+from stacfs.nodes.source import Source
+from stacfs.project.files import files
+from stacfs.project.levels import LEVELS
+
+LEVEL = LEVELS["asset"]
+
+
+def asset(
+    mount: Mount, source: Source, doc: Mapping[str, object], rest: tuple[str, ...]
+) -> Node:
+    """Return the asset directory, or the entry ``rest[0]`` in it.
+
+    Args:
+        mount: The mount state.
+        source: The provider of the asset.
+        doc: The asset object.
+        rest: Empty for the directory, else one entry name.
+
+    Returns:
+        The node.
+
+    Raises:
+        StacError: ``ENOENT`` for a name that does not exist.
+    """
+    data = f"data.{extension(doc.get('href'), doc.get('type'))}"
+    meta = files(doc, LEVEL, mount.names, taken=frozenset({data}))
+    if not rest:
+        return Folder(lambda: [*meta, "size", "access", data])
+    if len(rest) > 1:
+        raise StacError(ENOENT, "")
+    name = rest[0]
+    if name in meta:
+        return Blob(meta[name])
+    if name not in {"size", "access", data}:
+        raise StacError(ENOENT, "")
+    payload = fetched(mount, source, doc)
+    if payload is None:
+        raise StacError(ENOENT, "")
+    if name == data:
+        return payload
+    if name == "size":
+        return Blob(f"{payload.size}\n".encode())
+    return Blob(f"{mount.reader.access(payload.url, payload.size)}\n".encode())

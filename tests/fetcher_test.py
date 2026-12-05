@@ -297,9 +297,9 @@ def test_size_zero_is_unknown() -> None:
 def test_download_and_limit() -> None:
     f, _ = fetcher(reply(200, content=b"0123456789"))
     sink = io.BytesIO()
-    assert f.download(f"{A}/x", sink, 10) == 10
+    assert f.download(f"{A}/x", sink.write, 10) == 10
     assert sink.getvalue() == b"0123456789"
-    assert error(lambda: f.download(f"{A}/x", io.BytesIO(), 9)).code == EIO
+    assert error(lambda: f.download(f"{A}/x", io.BytesIO().write, 9)).code == EIO
 
 
 def test_disallowed_scheme() -> None:
@@ -365,9 +365,9 @@ def test_storage_credentials_relay_to_fsspec() -> None:
     assert f.read("memory://relay/data.bin", Window(2, 5)) == b"234"
     assert f.size("memory://relay/data.bin") == 10
     sink = io.BytesIO()
-    assert f.download("memory://relay/data.bin", sink, 10) == 10
+    assert f.download("memory://relay/data.bin", sink.write, 10) == 10
     assert (
-        error(lambda: f.download("memory://relay/data.bin", io.BytesIO(), 9)).code
+        error(lambda: f.download("memory://relay/data.bin", io.BytesIO().write, 9)).code
         == EIO
     )
     assert error(lambda: f.json("memory://relay/missing.json")).code == ENOENT
@@ -407,7 +407,7 @@ def chunked(start: int, total: int, *chunks: bytes) -> Handler:
 def test_download_of_a_window_streams_a_closed_range() -> None:
     f, server = fetcher(chunked(10, 100, b"ab", b"cd"))
     sink = io.BytesIO()
-    assert f.download(f"{A}/x", sink, 4, window=Window(10, 14)) == 4
+    assert f.download(f"{A}/x", sink.write, 4, window=Window(10, 14)) == 4
     assert sink.getvalue() == b"abcd"
     assert server.seen[0].headers["Range"] == "bytes=10-13"
 
@@ -415,7 +415,7 @@ def test_download_of_a_window_streams_a_closed_range() -> None:
 def test_a_sink_that_takes_less_ends_the_stream() -> None:
     f, _ = fetcher(chunked(10, 100, b"ab", b"cd", b"ef"))
     sink = Taking(3)
-    assert f.download(f"{A}/x", sink, 6, window=Window(10, 16)) == 3
+    assert f.download(f"{A}/x", sink.write, 6, window=Window(10, 16)) == 3
     assert sink.getvalue() == b"abc"
 
 
@@ -433,5 +433,6 @@ def test_download_of_a_window_needs_a_matching_206(handler: Handler) -> None:
     f, _ = fetcher(handler, net=Net(retries=0))
     window = Window(10, 14)
     assert (
-        error(lambda: f.download(f"{A}/x", io.BytesIO(), 4, window=window)).code == EIO
+        error(lambda: f.download(f"{A}/x", io.BytesIO().write, 4, window=window)).code
+        == EIO
     )

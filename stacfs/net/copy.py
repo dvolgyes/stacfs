@@ -1,7 +1,6 @@
 """A whole reply body copied to a file (§8.2)."""
 
 from errno import EIO
-from typing import IO
 
 import httpx2
 
@@ -9,15 +8,16 @@ from stacfs.errors import StacError
 from stacfs.net.bare import bare
 from stacfs.net.fail import fail
 from stacfs.net.pour import pour
+from stacfs.net.sink import Sink
 
 
-def copy(resp: httpx2.Response, url: str, sink: IO[bytes], limit: int) -> int:
+def copy(resp: httpx2.Response, url: str, sink: Sink, limit: int) -> int:
     """Write the body of a 200 or 203 reply to ``sink``; return its length.
 
     Args:
         resp: The streamed reply.
         url: The request URL.
-        sink: The open binary file.
+        sink: Takes the bytes.
         limit: The largest body accepted.
 
     Returns:

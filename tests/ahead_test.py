@@ -2,7 +2,6 @@
 
 import tempfile
 from pathlib import Path
-from typing import IO
 
 from hypothesis import given, settings
 from hypothesis import strategies as hs
@@ -10,6 +9,7 @@ from hypothesis import strategies as hs
 from stacfs.data.blocks import BLOCK, Blocks
 from stacfs.data.reader import Reader
 from stacfs.data.spool import Spool
+from stacfs.net.sink import Sink
 from stacfs.net.window import Window
 
 URL = "https://data.example/b.tif"
@@ -33,7 +33,7 @@ class Store:
         return len(DATA)
 
     def download(
-        self, url: str, sink: IO[bytes], limit: int, *, window: Window | None = None
+        self, url: str, sink: Sink, limit: int, *, window: Window | None = None
     ) -> int:
         raise AssertionError(url)
 

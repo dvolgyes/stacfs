@@ -2,7 +2,6 @@
 
 from dataclasses import replace
 from pathlib import Path
-from typing import IO
 
 from stacfs.backends.capabilities import Capabilities
 from stacfs.backends.cursor import Cursor
@@ -15,6 +14,7 @@ from stacfs.data.spool import Spool
 from stacfs.errorlog import ErrorLog
 from stacfs.invalid import Invalid
 from stacfs.names.registry import Names
+from stacfs.net.sink import Sink
 from stacfs.net.window import Window
 from stacfs.nodes.blob import Blob
 from stacfs.nodes.folder import Folder
@@ -125,7 +125,7 @@ class Remote:
         return len(DATA)
 
     def download(
-        self, url: str, sink: IO[bytes], limit: int, *, window: Window | None = None
+        self, url: str, sink: Sink, limit: int, *, window: Window | None = None
     ) -> int:
         raise AssertionError(url)
 

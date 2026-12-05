@@ -3,7 +3,6 @@
 from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager
 from errno import EACCES, EIO, ENOENT
-from typing import IO
 
 import fsspec
 from fsspec.spec import AbstractFileSystem
@@ -14,6 +13,7 @@ from stacfs.cache.memo import Memo
 from stacfs.errors import StacError
 from stacfs.net.bare import bare
 from stacfs.net.pour import pour
+from stacfs.net.sink import Sink
 from stacfs.net.window import Window
 
 _CHUNK = 1 << 20
@@ -61,7 +61,7 @@ class Relay:
             raise StacError(EIO, f"{bare(url)}: not bytes within {limit}")
         return data
 
-    def download(self, url: str, store: Storage, sink: IO[bytes], limit: int) -> int:
+    def download(self, url: str, store: Storage, sink: Sink, limit: int) -> int:
         """Copy the whole object to ``sink`` in chunks; return its size.
 
         A missing, refused, or too large object raises ``StacError``.
@@ -69,7 +69,7 @@ class Relay:
         Args:
             url: The object URL.
             store: The credential of the URL.
-            sink: The open binary file to write.
+            sink: Takes the bytes.
             limit: The largest object accepted.
 
         Returns:

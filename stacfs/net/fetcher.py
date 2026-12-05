@@ -4,7 +4,6 @@ import time
 from collections.abc import Callable
 from contextlib import closing
 from errno import EACCES, EIO
-from typing import IO
 
 import httpx2
 
@@ -26,6 +25,7 @@ from stacfs.net.pour import pour
 from stacfs.net.ranged import ranged
 from stacfs.net.relay import Relay
 from stacfs.net.sender import Sender
+from stacfs.net.sink import Sink
 from stacfs.net.site import site
 from stacfs.net.sized import sized
 from stacfs.net.split import split
@@ -155,7 +155,7 @@ class Fetcher:
         return self._exchange("GET", url, None, headers, _loud)
 
     def download(
-        self, url: str, sink: IO[bytes], limit: int, *, window: Window | None = None
+        self, url: str, sink: Sink, limit: int, *, window: Window | None = None
     ) -> int:
         """Write the whole object, or the bytes of ``window``, to ``sink``.
 
@@ -164,7 +164,7 @@ class Fetcher:
 
         Args:
             url: The object URL.
-            sink: Receives the bytes.
+            sink: Takes the bytes.
             limit: The largest object accepted.
             window: The bytes to stream; the whole object when ``None``.
 

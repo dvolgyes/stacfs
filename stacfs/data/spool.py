@@ -87,7 +87,7 @@ class Spool:
         part = self._dir / f"{name}{_PART}"
         try:
             with part.open("xb") as sink:
-                self._remote.download(url, sink, self._largest)
+                self._remote.download(url, sink.write, self._largest)
         except BaseException:
             part.unlink(missing_ok=True)
             raise

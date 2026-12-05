@@ -1,7 +1,6 @@
 """A range reply streamed to a sink (§8.7, D34)."""
 
 from errno import EIO
-from typing import IO
 
 import httpx2
 
@@ -10,10 +9,11 @@ from stacfs.net.bare import bare
 from stacfs.net.content_range import ContentRange
 from stacfs.net.fail import fail
 from stacfs.net.pour import pour
+from stacfs.net.sink import Sink
 from stacfs.net.window import Window
 
 
-def streamed(resp: httpx2.Response, url: str, window: Window, sink: IO[bytes]) -> int:
+def streamed(resp: httpx2.Response, url: str, window: Window, sink: Sink) -> int:
     """Write the body of a 206 reply for ``window`` to ``sink``.
 
     The reply must start at the window start and end within it; a server
@@ -25,7 +25,7 @@ def streamed(resp: httpx2.Response, url: str, window: Window, sink: IO[bytes]) -
         resp: The streamed reply.
         url: The request URL.
         window: The requested bytes.
-        sink: Receives the bytes.
+        sink: Takes the bytes.
 
     Returns:
         The number of bytes that ``sink`` took.

@@ -4,7 +4,6 @@ import threading
 import time
 from errno import EACCES, EIO, ENOENT
 from pathlib import Path
-from typing import IO
 
 import pytest
 
@@ -12,6 +11,7 @@ from stacfs.data.blocks import BLOCK, Blocks
 from stacfs.data.reader import Reader
 from stacfs.data.spool import Spool
 from stacfs.errors import StacError
+from stacfs.net.sink import Sink
 from stacfs.net.window import Window
 
 URL = "https://data.example/a.tif"
@@ -55,12 +55,12 @@ class Fake:
         return len(self.data) if self.head else None
 
     def download(
-        self, url: str, sink: IO[bytes], limit: int, *, window: Window | None = None
+        self, url: str, sink: Sink, limit: int, *, window: Window | None = None
     ) -> int:
         self.downloads += 1
         if len(self.data) > limit:
             raise StacError(EIO, "too large")
-        sink.write(self.data)
+        sink(self.data)
         return len(self.data)
 
 

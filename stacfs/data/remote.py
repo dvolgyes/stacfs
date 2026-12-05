@@ -1,7 +1,8 @@
 """The remote reads that asset data needs (§9)."""
 
-from typing import IO, Protocol
+from typing import Protocol
 
+from stacfs.net.sink import Sink
 from stacfs.net.window import Window
 
 
@@ -17,7 +18,7 @@ class Remote(Protocol):
         ...
 
     def download(
-        self, url: str, sink: IO[bytes], limit: int, *, window: Window | None = None
+        self, url: str, sink: Sink, limit: int, *, window: Window | None = None
     ) -> int:
         """Write the object, or the bytes of ``window``, to ``sink``; return the bytes it took."""
         ...

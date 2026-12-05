@@ -256,6 +256,20 @@ def test_cdse_server_failure_is_eio_and_retried(reply: httpx2.Response) -> None:
     assert cdse.sign("u").headers[0][1].endswith("1")
 
 
+def test_cdse_unreachable_server_is_eio_without_secrets() -> None:
+    def down(req: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError(f"refused: {req.content.decode()}")
+
+    cdse = Cdse(client(down), Account(SECRET_USER, SECRET_PASS))
+    with pytest.raises(StacError) as err:
+        cdse.sign("u")
+    assert err.value.code == EIO
+    assert SECRET_PASS not in err.value.message
+    assert SECRET_USER not in err.value.message
+    assert err.value.__cause__ is None
+    assert err.value.__suppress_context__
+
+
 def test_cdse_secrets_never_in_repr_or_errors() -> None:
     idp = Idp(ok(1))
     cdse = login(idp, [0.0])

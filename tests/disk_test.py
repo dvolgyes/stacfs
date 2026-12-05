@@ -56,6 +56,16 @@ def test_checked_refusals(tmp_path: Path) -> None:
     assert not (mnt / "cache").exists()
 
 
+def test_checked_refuses_a_directory_of_another_user(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner = os.getuid()
+    monkeypatch.setattr(os, "getuid", lambda: owner + 1)
+    found = checked(tmp_path, tmp_path / "mnt")
+    assert isinstance(found, Invalid)
+    assert "owned by another user" in found.reason
+
+
 def test_workdir_lifecycle_and_sweep(tmp_path: Path) -> None:
     first = Workdir(tmp_path)
     assert {p.name for p in first.path.iterdir()} == {"lock", "spool", "zips"}

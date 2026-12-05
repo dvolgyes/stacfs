@@ -343,6 +343,14 @@ def test_invalid_region_header() -> None:
     assert error(lambda: f.json("s3://bucket/x")).code == EIO
 
 
+def test_unanswered_region_lookup_is_eio() -> None:
+    def down(req: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError(str(req.url))
+
+    f, _ = fetcher(down)
+    assert error(lambda: f.json("s3://bucket/x")).code == EIO
+
+
 def test_gs_maps_to_public_endpoint() -> None:
     f, server = fetcher(reply(200, json={}))
     f.json("gs://gcp-public-data/x.json")
@@ -371,6 +379,23 @@ def test_storage_credentials_relay_to_fsspec() -> None:
         == EIO
     )
     assert error(lambda: f.json("memory://relay/missing.json")).code == ENOENT
+    assert not server.seen
+
+
+def test_storage_window_download_pours_the_window() -> None:
+    import fsspec
+
+    from stacfs.auth.storage import Storage
+
+    fsspec.filesystem("memory").pipe("/window/data.bin", b"0123456789")
+    f, server = fetcher(reply(500), (Credential("memory://window/", Storage({})),))
+    sink = io.BytesIO()
+    url = "memory://window/data.bin"
+    assert f.download(url, sink.write, 9, window=Window(2, 5)) == 3
+    assert sink.getvalue() == b"234"
+    assert (
+        error(lambda: f.download(url, sink.write, 2, window=Window(2, 5))).code == EIO
+    )
     assert not server.seen
 
 

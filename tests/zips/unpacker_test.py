@@ -131,6 +131,15 @@ def test_a_member_that_fails_a_check_fails(
     assert why in failure.reason
 
 
+def test_a_stored_member_must_keep_its_size() -> None:
+    b = members()[1]
+    plan = Plan([coded(b, packed=b.size - 1)])
+    run(plan)
+    (failure,) = plan.ended.values()
+    assert isinstance(failure, Invalid)
+    assert "stored with a compressed size" in failure.reason
+
+
 def test_an_unknown_method_fails() -> None:
     data = bytearray(ZIP)
     a = members()[0]

@@ -5,6 +5,7 @@ from dataclasses import replace
 import pytest
 
 from stacfs.invalid import Invalid
+from stacfs.net.window import Window
 from stacfs.zips.arrange import arrange
 from stacfs.zips.central import central
 from stacfs.zips.contents import Contents
@@ -59,12 +60,27 @@ def test_a_central_directory_before_the_tail_takes_one_more_request() -> None:
 
 @pytest.mark.parametrize(
     ("data", "kw"),
-    [(b"not a zip" * 10, {}), (ZIP[:-30], {}), (ZIP, {"tail": 64, "most": 64})],
+    [
+        (b"", {}),
+        (b"not a zip" * 10, {}),
+        (ZIP[:-30], {}),
+        (ZIP, {"tail": 64, "most": 64}),
+    ],
 )
 def test_unreadable_central_directories_are_invalid(
     data: bytes, kw: dict[str, int]
 ) -> None:
     assert isinstance(central(Ranges(data), len(data), **kw), Invalid)
+
+
+def test_a_short_second_read_is_invalid() -> None:
+    ranges = Ranges(ZIP)
+
+    def short(window: Window) -> bytes:
+        return ranges(window)[: -1 if ranges.asked[1:] else None]
+
+    assert isinstance(central(short, len(ZIP), tail=64), Invalid)
+    assert len(ranges.asked) == 2
 
 
 def test_layout_keeps_zip_order_and_hides_bad_paths() -> None:

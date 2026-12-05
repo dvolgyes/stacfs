@@ -16,6 +16,8 @@ class Remote(Protocol):
         """Return the object size, or ``None`` when no reply states it."""
         ...
 
-    def download(self, url: str, sink: IO[bytes], limit: int) -> int:
-        """Write the whole object to ``sink`` and return its size."""
+    def download(
+        self, url: str, sink: IO[bytes], limit: int, *, window: Window | None = None
+    ) -> int:
+        """Write the object, or the bytes of ``window``, to ``sink``; return the bytes it took."""
         ...

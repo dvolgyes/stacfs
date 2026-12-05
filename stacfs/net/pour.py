@@ -9,7 +9,9 @@ from stacfs.net.bare import bare
 
 
 def pour(chunks: Iterable[bytes], url: str, sink: IO[bytes], limit: int) -> int:
-    """Write ``chunks`` to ``sink`` and return the number of bytes written.
+    """Write ``chunks`` to ``sink`` and return the number of bytes it took.
+
+    A sink that takes fewer bytes than a chunk ends the copy.
 
     Args:
         chunks: The object content.
@@ -18,15 +20,17 @@ def pour(chunks: Iterable[bytes], url: str, sink: IO[bytes], limit: int) -> int:
         limit: The largest total accepted.
 
     Returns:
-        The number of bytes written.
+        The number of bytes taken.
 
     Raises:
         StacError: ``EIO`` as soon as the total passes ``limit``.
     """
     total = 0
     for chunk in chunks:
-        total += len(chunk)
-        if total > limit:
+        if total + len(chunk) > limit:
             raise StacError(EIO, f"{bare(url)}: larger than {limit} bytes")
-        _ = sink.write(chunk)
+        taken = sink.write(chunk)
+        total += taken
+        if taken < len(chunk):
+            break
     return total

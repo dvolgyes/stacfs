@@ -378,3 +378,60 @@ def test_storage_credentials_relay_to_fsspec() -> None:
 def test_unparsable_redirect_is_refused(location: str) -> None:
     f, _ = fetcher(reply(302, headers={"location": location}))
     assert error(lambda: f.json(f"{A}/x")).code == EACCES
+
+
+class Taking(io.BytesIO):
+    """Accepts ``most`` bytes in total, then accepts no more."""
+
+    most: int
+
+    def __init__(self, most: int) -> None:
+        super().__init__()
+        self.most = most
+
+    def write(self, data: object) -> int:
+        assert isinstance(data, bytes)
+        room = max(0, self.most - self.tell())
+        return super().write(data[:room])
+
+
+def chunked(start: int, total: int, *chunks: bytes) -> Handler:
+    stop = start + sum(map(len, chunks)) - 1
+    return lambda _: httpx2.Response(
+        206,
+        content=iter(chunks),
+        headers={"content-range": f"bytes {start}-{stop}/{total}"},
+    )
+
+
+def test_download_of_a_window_streams_a_closed_range() -> None:
+    f, server = fetcher(chunked(10, 100, b"ab", b"cd"))
+    sink = io.BytesIO()
+    assert f.download(f"{A}/x", sink, 4, window=Window(10, 14)) == 4
+    assert sink.getvalue() == b"abcd"
+    assert server.seen[0].headers["Range"] == "bytes=10-13"
+
+
+def test_a_sink_that_takes_less_ends_the_stream() -> None:
+    f, _ = fetcher(chunked(10, 100, b"ab", b"cd", b"ef"))
+    sink = Taking(3)
+    assert f.download(f"{A}/x", sink, 6, window=Window(10, 16)) == 3
+    assert sink.getvalue() == b"abc"
+
+
+@pytest.mark.parametrize(
+    "handler",
+    [
+        reply(200, content=b"all"),
+        chunked(11, 100, b"bcd"),
+        reply(206, content=b"abcd"),
+        reply(416),
+        chunked(10, 100, b"abcde"),
+    ],
+)
+def test_download_of_a_window_needs_a_matching_206(handler: Handler) -> None:
+    f, _ = fetcher(handler, net=Net(retries=0))
+    window = Window(10, 14)
+    assert (
+        error(lambda: f.download(f"{A}/x", io.BytesIO(), 4, window=window)).code == EIO
+    )

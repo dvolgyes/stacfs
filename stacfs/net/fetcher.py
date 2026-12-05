@@ -22,12 +22,14 @@ from stacfs.net.copy import copy
 from stacfs.net.fail import fail
 from stacfs.net.hosts import Hosts
 from stacfs.net.moved import moved
+from stacfs.net.pour import pour
 from stacfs.net.ranged import ranged
 from stacfs.net.relay import Relay
 from stacfs.net.sender import Sender
 from stacfs.net.site import site
 from stacfs.net.sized import sized
 from stacfs.net.split import split
+from stacfs.net.streamed import streamed
 from stacfs.net.window import Window
 from stacfs.strict import loads
 
@@ -152,23 +154,45 @@ class Fetcher:
         headers = {"Range": Window(0, 1).header(), "Accept-Encoding": _IDENTITY}
         return self._exchange("GET", url, None, headers, _loud)
 
-    def download(self, url: str, sink: IO[bytes], limit: int) -> int:
-        """Write the whole object to ``sink`` and return its size.
+    def download(
+        self, url: str, sink: IO[bytes], limit: int, *, window: Window | None = None
+    ) -> int:
+        """Write the whole object, or the bytes of ``window``, to ``sink``.
+
+        A window is one streamed closed range request (D34). The copy ends
+        early when ``sink`` takes fewer bytes than it is given.
 
         Args:
             url: The object URL.
-            sink: The open binary file to write.
+            sink: Receives the bytes.
             limit: The largest object accepted.
+            window: The bytes to stream; the whole object when ``None``.
 
         Returns:
-            The number of bytes written.
+            The number of bytes that ``sink`` took.
+
+        Raises:
+            StacError: ``EIO`` when the store gives no range for ``window``.
         """
         store = self._store(url)
-        if store is not None:
+        if store is not None and window is None:
             return self._relay.download(url, store, sink, limit)
-        headers = {"Accept-Encoding": _IDENTITY}
+        if store is not None and window is not None:
+            data = self._relay.read(url, store, window, window.stop - window.start)
+            if data is None:
+                raise StacError(EIO, f"{bare(url)}: no range")
+            return pour((data,), url, sink, limit)
+        if window is None:
+            return self._exchange(
+                "GET",
+                url,
+                None,
+                {"Accept-Encoding": _IDENTITY},
+                lambda r, u: copy(r, u, sink, limit),
+            )
+        headers = {"Range": window.header(), "Accept-Encoding": _IDENTITY}
         return self._exchange(
-            "GET", url, None, headers, lambda r, u: copy(r, u, sink, limit)
+            "GET", url, None, headers, lambda r, u: streamed(r, u, window, sink)
         )
 
     def _store(self, url: str) -> Storage | None:

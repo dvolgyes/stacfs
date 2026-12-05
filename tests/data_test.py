@@ -54,7 +54,9 @@ class Fake:
             raise StacError(self.fail, f"HEAD {url}: failed")
         return len(self.data) if self.head else None
 
-    def download(self, url: str, sink: IO[bytes], limit: int) -> int:
+    def download(
+        self, url: str, sink: IO[bytes], limit: int, *, window: Window | None = None
+    ) -> int:
         self.downloads += 1
         if len(self.data) > limit:
             raise StacError(EIO, "too large")

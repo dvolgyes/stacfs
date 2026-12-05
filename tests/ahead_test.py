@@ -32,7 +32,9 @@ class Store:
     def size(self, url: str) -> int | None:
         return len(DATA)
 
-    def download(self, url: str, sink: IO[bytes], limit: int) -> int:
+    def download(
+        self, url: str, sink: IO[bytes], limit: int, *, window: Window | None = None
+    ) -> int:
         raise AssertionError(url)
 
     def fetched(self) -> int:

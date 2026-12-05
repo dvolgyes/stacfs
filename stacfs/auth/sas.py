@@ -1,0 +1,122 @@
+"""Planetary Computer SAS tokens per storage container (§9.2, D21)."""
+
+import re
+import time
+from collections.abc import Callable
+from errno import EACCES, EIO
+from urllib.parse import parse_qs, quote, urlsplit
+
+import httpx2
+
+from stacfs.auth.expiry import expiry
+from stacfs.auth.signed import Signed
+from stacfs.cache.bound import Bound
+from stacfs.cache.memo import Memo
+from stacfs.errors import StacError
+from stacfs.net.bare import bare
+
+SAS_API = "https://planetarycomputer.microsoft.com/api/sas/v1/token"
+_ACCOUNT = re.compile(r"[a-z0-9]{3,24}")
+_CONTAINER = re.compile(r"[a-z0-9-]{3,63}")
+_SUFFIX = ".blob.core.windows.net"
+
+
+class Sas:
+    """Sign Azure blob URLs with anonymous or keyed Planetary Computer tokens.
+
+    Tokens are cached per ``(account, container)`` and replaced ``margin``
+    seconds before they expire; one token request per container is in
+    flight at a time. The subscription key goes only to the token endpoint.
+
+    :ivar _client: HTTP client for token requests.
+    :ivar _url: The token endpoint.
+    :ivar _key: The optional subscription key.
+    :ivar _margin: Seconds before expiry when a token is replaced.
+    :ivar _tokens: ``(account, container)`` to ``(token, expiry time)``.
+    :ivar _clock: POSIX seconds.
+    """
+
+    _client: httpx2.Client
+    _url: str
+    _key: str | None
+    _margin: float
+    _tokens: Memo[tuple[str, str], tuple[str, float]]
+    _clock: Callable[[], float]
+
+    def __init__(
+        self,
+        client: httpx2.Client,
+        *,
+        url: str = SAS_API,
+        key: str | None = None,
+        margin: float = 300.0,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        """Create the signer.
+
+        Args:
+            client: HTTP client for token requests.
+            url: The token endpoint.
+            key: The optional subscription key.
+            margin: Seconds before expiry when a token is replaced.
+            clock: POSIX seconds.
+        """
+        self._client = client
+        self._url = url.rstrip("/")
+        self._key = key
+        self._margin = margin
+        self._tokens = Memo(Bound(items=4096))
+        self._clock = clock
+
+    def sign(self, url: str) -> Signed:
+        """Add the container's token to a blob URL.
+
+        A URL that is not a valid blob URL, or that already has ``sig``, is
+        returned unchanged.
+
+        Args:
+            url: The request URL.
+
+        Returns:
+            The URL with the SAS query appended.
+        """
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+        account = host.removesuffix(_SUFFIX)
+        container = parts.path.lstrip("/").partition("/")[0]
+        valid = (
+            host.endswith(_SUFFIX)
+            and _ACCOUNT.fullmatch(account)
+            and _CONTAINER.fullmatch(container)
+        )
+        if not valid or "sig" in parse_qs(parts.query):
+            return Signed(url)
+        key = (account, container)
+        found = self._tokens.find(key)
+        if found is not None and found[0][1] - self._margin <= self._clock():
+            self._tokens.drop(key)
+        token = self._tokens.get(key, lambda: self._fetch(account, container))[0]
+        return Signed(f"{url}{'&' if parts.query else '?'}{token}")
+
+    def renew(self) -> bool:
+        """A refused SAS read is not retried."""
+        return False
+
+    def _fetch(self, account: str, container: str) -> tuple[str, float]:
+        url = f"{self._url}/{quote(account)}/{quote(container)}"
+        headers = {"Ocp-Apim-Subscription-Key": self._key} if self._key else {}
+        resp = self._client.get(url, headers=headers)
+        if resp.status_code != httpx2.codes.OK.value:
+            code = EACCES if resp.status_code in {401, 403} else EIO
+            raise StacError(code, f"SAS token {bare(url)}: HTTP {resp.status_code}")
+        try:
+            data = resp.json()
+        except ValueError:
+            data = None
+        token = data.get("token") if isinstance(data, dict) else None
+        until = expiry(data.get("msft:expiry")) if isinstance(data, dict) else None
+        if not isinstance(token, str) or until is None:
+            raise StacError(
+                EIO, f"SAS token {bare(url)}: no token or expiry with time zone"
+            )
+        return token, until

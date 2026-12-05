@@ -1,0 +1,115 @@
+"""Transport primitives: address policy, guard, redaction, retry, ranges (§8.2, §9)."""
+
+import http.server
+import threading
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from errno import EACCES
+
+import httpx2
+import pytest
+
+from stacfs.errors import StacError
+from stacfs.net.address import public
+from stacfs.net.bare import bare
+from stacfs.net.guard import Guard
+from stacfs.net.redact import redact
+from stacfs.net.retry import wait
+from stacfs.net.transport import Guarded
+from stacfs.net.window import Window
+
+
+@pytest.mark.parametrize(
+    ("ip", "ok"),
+    [
+        ("8.8.8.8", True),
+        ("2606:4700::1111", True),
+        ("127.0.0.1", False),
+        ("10.0.0.1", False),
+        ("172.16.0.1", False),
+        ("192.168.1.1", False),
+        ("169.254.169.254", False),
+        ("100.64.0.1", False),
+        ("0.0.0.0", False),
+        ("224.0.0.1", False),
+        ("::1", False),
+        ("fe80::1%eth0", False),
+        ("fd00::1", False),
+        ("::ffff:127.0.0.1", False),
+        ("::ffff:8.8.8.8", True),
+        ("ff02::1", False),
+    ],
+)
+def test_public(ip: str, ok: bool) -> None:
+    assert public(ip) is ok
+
+
+class Ok(http.server.BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"ok")
+
+    def log_message(self, format: str, *args: object) -> None:
+        _ = (format, args)
+
+
+@pytest.fixture
+def local() -> Iterator[int]:
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Ok)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield server.server_address[1]
+    server.shutdown()
+    server.server_close()
+
+
+def test_guard_refuses_loopback(local: int) -> None:
+    with httpx2.Client(transport=Guarded(Guard(frozenset()))) as client:
+        with pytest.raises(StacError) as err:
+            client.get(f"http://127.0.0.1:{local}/")
+        assert err.value.code == EACCES
+        with pytest.raises(StacError):
+            client.get(f"http://localhost:{local}/")
+
+
+def test_guard_allows_trusted_host(local: int) -> None:
+    with httpx2.Client(transport=Guarded(Guard(frozenset({"127.0.0.1"})))) as client:
+        assert client.get(f"http://127.0.0.1:{local}/").content == b"ok"
+
+
+def test_redact_hides_values_and_userinfo() -> None:
+    url = "https://u:p@h.example/a/b.tif?se=2024&sig=abc%2F&flag#frag"
+    assert redact(url) == "https://h.example/a/b.tif?se=REDACTED&sig=REDACTED&flag"
+    assert bare(url) == "https://h.example/a/b.tif"
+
+
+def test_window_header_and_bounds() -> None:
+    assert Window(0, 1).header() == "bytes=0-0"
+    assert Window(10, 20).header() == "bytes=10-19"
+    with pytest.raises(ValueError, match="empty"):
+        Window(5, 5)
+    with pytest.raises(ValueError, match="empty"):
+        Window(-1, 5)
+
+
+NOW = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("attempt", "after", "expected"),
+    [
+        (1, None, 0.5),
+        (3, None, 2.0),
+        (20, None, 60.0),
+        (1, "7", 7.0),
+        (1, "61", None),
+        (1, "Thu, 01 Jan 2026 00:00:30 GMT", 30.0),
+        (1, "Thu, 01 Jan 2026 00:05:00 GMT", None),
+        (1, "Wed, 31 Dec 2025 00:00:00 GMT", 0.0),
+        (2, "soon", 1.0),
+    ],
+)
+def test_retry_wait(attempt: int, after: str | None, expected: float | None) -> None:
+    assert wait(attempt, after, limit=60, now=NOW) == expected

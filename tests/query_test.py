@@ -36,6 +36,27 @@ def test_alias_order_and_name_do_not_change_the_key() -> None:
     assert a.key() == b.key() == c.key()
 
 
+DISTINCT = [
+    b"{}",
+    b'{"sortby": [{"field": "a", "direction": "asc"}]}',
+    b'{"sortby": [{"field": "a", "direction": "desc"}]}',
+    b'{"filter": {"op": "=", "args": [{"property": "a"}, 1]}}',
+    b'{"filter": {"op": "=", "args": [{"property": "a"}, 2]}}',
+    b'{"query": {"a": {"eq": 1}}}',
+    b'{"fields": {"include": ["id"]}}',
+    b'{"intersects": {"type": "Point", "coordinates": [1, 2]}}',
+]
+
+
+def test_different_queries_have_different_keys() -> None:
+    queries = [written(data) for data in DISTINCT]
+    sortby = written(b'{"sortby": [{"field": "b", "direction": "asc"}]}')
+    queries.append(queries[1] & sortby)
+    assert queries[-1].conflicts
+    keys = [query.key() for query in queries]
+    assert len(set(keys)) == len(keys)
+
+
 def test_nested_segments_equal_one_segment() -> None:
     joined = q("?q=bbox=1,2,3,4&datetime=2024-01-01..2024-02-01")
     nested = q("?q=bbox=1,2,3,4") & q("?q=datetime=2024-01-01..2024-02-01")
@@ -211,6 +232,15 @@ def test_cql2_text_rendering() -> None:
 
 def test_written_sortby_direction_defaults_to_asc() -> None:
     assert written(b'{"sortby": [{"field": "a"}]}').sortby == (("a", "asc"),)
+
+
+def test_search_body_of_a_path_query() -> None:
+    assert q("?q=:a@lt=2&limit=5&sortby=-datetime").search_body() == {
+        "limit": 5,
+        "filter-lang": "cql2-text",
+        "filter": '"a" < 2',
+        "sortby": [{"field": "datetime", "direction": "desc"}],
+    }
 
 
 def test_cql2_text_booleans() -> None:

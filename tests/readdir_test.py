@@ -110,7 +110,9 @@ def grow(tmp_path: Path) -> Tree:
             for n, s in base.sources.items()
         },
     )
-    ops = Stacfs(mount, owner=(1, 2), mtime=7, close=lambda: None)
+    ops = Stacfs(
+        mount, owner=(1, 2), mtime=7, close=lambda: None, invalidate=lambda _: None
+    )
     for path, data in WRITTEN.items():
         ops.mkdir(path, 0o755)
         if data is not None:

@@ -1,5 +1,6 @@
 """A real kernel mount: listings with attributes change no result and spare lookups (§11)."""
 
+import json
 import os
 import shutil
 import stat as st
@@ -7,12 +8,14 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
+from stacfs._vendor.mfusepy import fuse_invalidate_path
 from stacfs.cli.launch import launch
 from stacfs.fs.stacfs import Stacfs
 from tests.fakes import make
@@ -28,6 +31,9 @@ pytestmark = [
 ]
 
 type Row = tuple[str, ...]
+
+SHORT = {"limit": 1}
+LONG = {"limit": 22, "sortby": [{"field": "datetime", "direction": "desc"}]}
 
 
 @dataclass(frozen=True)
@@ -73,13 +79,18 @@ def main(mountpoint: str, plus: str, log: str) -> None:
             owner=(os.getuid(), os.getgid()),
             mtime=7,
             close=lambda: None,
+            invalidate=fuse_invalidate_path,
         )
         ops.log, ops.seen = Path(log), []
         launch(ops, Path(mountpoint), foreground=True, debug=False)
 
 
-def serve(base: Path, *, plus: bool) -> Walk:
-    """Mount the fake tree below ``base``, walk it, and unmount."""
+@contextmanager
+def mounted(base: Path, *, plus: bool) -> Generator[Path]:
+    """Mount the fake tree below ``base``; unmount at exit.
+
+    The ``getattr`` paths go to ``base / "getattr.log"`` at unmount.
+    """
     mnt, log = base / "mnt", base / "getattr.log"
     mnt.mkdir(parents=True)
     code = "import sys; from tests.mount_test import main; main(*sys.argv[1:])"
@@ -87,11 +98,17 @@ def serve(base: Path, *, plus: bool) -> Walk:
     proc = subprocess.Popen(args, cwd=ROOT, stderr=subprocess.DEVNULL)
     try:
         ready(mnt, proc)
-        rows = dict(walk(mnt))
+        yield mnt
     finally:
         subprocess.run(["fusermount3", "-u", str(mnt)], check=False)
         proc.wait(timeout=10)
-    return Walk(rows, log.read_text().splitlines())
+
+
+def serve(base: Path, *, plus: bool) -> Walk:
+    """Mount the fake tree below ``base``, walk it, and unmount."""
+    with mounted(base, plus=plus) as mnt:
+        rows = dict(walk(mnt))
+    return Walk(rows, (base / "getattr.log").read_text().splitlines())
 
 
 def ready(mnt: Path, proc: subprocess.Popen[bytes]) -> None:
@@ -161,3 +178,16 @@ def test_each_entry_is_looked_up_at_most_once(walks: tuple[Walk, Walk]) -> None:
     plus, _ = walks
     looked = [p for p in plus.looked if p in plus.rows]
     assert len(looked) == len(set(looked))
+
+
+def test_a_rewritten_filter_is_seen_at_once(tmp_path: Path) -> None:
+    """A ``stat`` after a read caches fresh attributes; the rewrite must drop them."""
+    with mounted(tmp_path, plus=True) as mnt:
+        mine = mnt / "cdse" / "a%2Fb" / "?q=mine"
+        mine.mkdir()
+        seen = []
+        for body in (SHORT, LONG):
+            (mine / "filter.json").write_text(json.dumps(body))
+            seen.append(json.loads((mine / "status.json").read_bytes())["effective"])
+            (mine / "status.json").stat()
+    assert [e["limit"] for e in seen] == [1, 22]

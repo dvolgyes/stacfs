@@ -8,6 +8,7 @@ from stat import S_IFDIR
 from typing import ClassVar
 
 from stacfs._vendor.mfusepy import FuseOSError
+from stacfs.fs.commit import commit
 from stacfs.fs.draft import Draft
 from stacfs.fs.guard import Guard
 from stacfs.fs.handles import Handles
@@ -40,6 +41,7 @@ class Stacfs(Surface):
     :ivar _owner: The user and group IDs that own every entry.
     :ivar _mtime: The modification time of the entries, in nanoseconds.
     :ivar _close: Releases clients and caches at ``destroy``.
+    :ivar _invalidate: Drops the kernel's attributes and pages of a mount path.
     """
 
     use_ns: ClassVar[bool] = True
@@ -51,6 +53,7 @@ class Stacfs(Surface):
     _owner: tuple[int, int]
     _mtime: int
     _close: Callable[[], None]
+    _invalidate: Callable[[str], object]
 
     def __init__(
         self,
@@ -59,6 +62,7 @@ class Stacfs(Surface):
         owner: tuple[int, int],
         mtime: int,
         close: Callable[[], None],
+        invalidate: Callable[[str], object],
     ) -> None:
         """Create the operations.
 
@@ -68,12 +72,15 @@ class Stacfs(Surface):
             mtime: The modification time of every entry, in nanoseconds;
                 below a written query directory, its later stamp wins.
             close: Releases clients and caches at ``destroy``.
+            invalidate: Drops the kernel's attributes and pages of a mount
+                path; called inside a callback, after a commit (§11).
         """
         self._mount = mount
         self._handles = Handles()
         self._owner = owner
         self._mtime = mtime
         self._close = close
+        self._invalidate = invalidate
 
     def getattr(self, path: str | None, fh: int | None) -> dict[str, int]:
         """Return the attributes of a path or an open file.
@@ -236,7 +243,9 @@ class Stacfs(Surface):
         del path
         opened = self._handles.drop(fh)
         if isinstance(opened, Draft) and opened.dirty:
-            self._mount.queries.commit(opened.where, bytes(opened.data))
+            commit(
+                self._mount.queries, opened.where, bytes(opened.data), self._invalidate
+            )
         return 0
 
     def readlink(self, path: str) -> str:

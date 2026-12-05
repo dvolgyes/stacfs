@@ -70,7 +70,9 @@ def test_sent_attributes_equal_getattr(held: Doc, looked: dict[str, list[str]]) 
         base = make(Path(tmp), remote=remote)
         cdse = replace(base.sources["cdse"], backend=Holding(held))
         mount = replace(base, sources={**base.sources, "cdse": cdse})
-        ops = Stacfs(mount, owner=(1, 2), mtime=7, close=lambda: None)
+        ops = Stacfs(
+            mount, owner=(1, 2), mtime=7, close=lambda: None, invalidate=lambda _: None
+        )
         for key, names in looked.items():
             for name in names:
                 probe(ops, f"{HOME}/assets/{key}/{name}")

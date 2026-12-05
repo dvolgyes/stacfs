@@ -29,7 +29,13 @@ def ops(tmp_path: Path) -> Stacfs:
 
 def build(mount: Mount, closed: list[str] | None = None) -> Stacfs:
     done = [] if closed is None else closed
-    return Stacfs(mount, owner=(1000, 100), mtime=MTIME, close=lambda: done.append("x"))
+    return Stacfs(
+        mount,
+        owner=(1000, 100),
+        mtime=MTIME,
+        close=lambda: done.append("x"),
+        invalidate=lambda _: None,
+    )
 
 
 def errno(call: object) -> int:

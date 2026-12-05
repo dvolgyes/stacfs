@@ -1,9 +1,11 @@
 """The writable query surface of the mount (§6.2, §6.3, §10)."""
 
 import os
+from collections.abc import Callable
 from errno import EBADF, EINVAL, ENOENT, EROFS
 
 from stacfs._vendor.mfusepy import FuseOSError
+from stacfs.fs.commit import commit
 from stacfs.fs.draft import Draft
 from stacfs.fs.guard import Guard
 from stacfs.fs.handles import Handles
@@ -27,10 +29,12 @@ class Surface(Refusals):
 
     :ivar _mount: The mount state.
     :ivar _handles: Open files: a node and its inode number, or a draft.
+    :ivar _invalidate: Drops the kernel's attributes and pages of a mount path.
     """
 
     _mount: Mount
     _handles: Handles[Opened]
+    _invalidate: Callable[[str], object]
 
     def mkdir(self, path: str, mode: int) -> int:
         """Register a written-form query directory.
@@ -102,7 +106,7 @@ class Surface(Refusals):
             for opened in self._handles.states():
                 if isinstance(opened, Draft) and opened.where == where:
                     opened.resize(length)
-            self._mount.queries.commit(where, bytes(draft.data))
+            commit(self._mount.queries, where, bytes(draft.data), self._invalidate)
             return 0
 
     def write(self, path: str | None, data: bytes, offset: int, fh: int) -> int:
@@ -149,7 +153,7 @@ class Surface(Refusals):
             return 0
         valid = opened.json()
         opened.dirty = False
-        self._mount.queries.commit(opened.where, bytes(opened.data))
+        commit(self._mount.queries, opened.where, bytes(opened.data), self._invalidate)
         if not valid:
             raise FuseOSError(EINVAL)
         return 0
@@ -170,7 +174,7 @@ class Surface(Refusals):
             where, found = self._filter(path)
             if found.data is None:
                 raise FuseOSError(ENOENT)
-            self._mount.queries.commit(where, None)
+            commit(self._mount.queries, where, None, self._invalidate)
             return 0
 
     def utimens(self, path: str, times: tuple[int, int] | None) -> int:

@@ -20,7 +20,13 @@ FILE = f"{MINE}/filter.json"
 
 @pytest.fixture
 def ops(tmp_path: Path) -> Stacfs:
-    found = Stacfs(make(tmp_path), owner=(1, 1), mtime=0, close=lambda: None)
+    found = Stacfs(
+        make(tmp_path),
+        owner=(1, 1),
+        mtime=0,
+        close=lambda: None,
+        invalidate=lambda _: None,
+    )
     found.mkdir(MINE, 0o755)
     return found
 

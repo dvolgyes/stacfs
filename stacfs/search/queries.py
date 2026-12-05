@@ -92,6 +92,11 @@ class Queries:
         with self._lock:
             return [d[-1] for d in self._dirs if d[:-1] == container]
 
+    def below(self, path: Dir) -> list[Dir]:
+        """Return the registered directories at or below ``path``, in registration order."""
+        with self._lock:
+            return [d for d in self._dirs if d[: len(path)] == path]
+
     def stamp(self, path: Dir) -> int:
         """Return the latest stamp of the registered directories on ``path``; 0 for none."""
         with self._lock:

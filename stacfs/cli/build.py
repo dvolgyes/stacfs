@@ -9,6 +9,7 @@ from pathlib import Path
 import httpx2
 from loguru import logger
 
+from stacfs._vendor.mfusepy import fuse_invalidate_path
 from stacfs.auth.cdse import Cdse
 from stacfs.cli.credentials import DOWNLOAD, credentials
 from stacfs.cli.meta import meta
@@ -85,6 +86,7 @@ def build(plan: Plan, spool: Path, stack: ExitStack) -> Stacfs:
         owner=(os.getuid(), os.getgid()),
         mtime=time.time_ns(),
         close=stack.close,
+        invalidate=fuse_invalidate_path,
     )
 
 

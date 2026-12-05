@@ -53,7 +53,7 @@ Decision states used in this document:
 | D34 | MET Norway NBS zip products are shown as a directory named after the zip (`product.zip/`). The first lookup inside it reads the central directory once and caches the member attributes; entries are listed in zip order. `open` of a member starts one range stream that extracts it and then the other members in the background; a read waits until its member passes the CRC-32 check. Only extracted members are cached, for at most 3 zips, 8 GiB, and 30 minutes without use. | DECIDED (directory form, lazy open, cached attributes, zip order, stream extraction after `open` only, background extraction, serve after CRC-32, no zip kept, 3 zips, 8 GiB, 30 min, `zip_jump_bytes` 64 MiB, fsspec kept as a dependency); ADOPTED (cache on disk under `cache_dir`, one thread per zip, members through `zipfile` and `zlib` instead of fsspec `ZipFileSystem`, eviction rules) | §8.7 |
 | D35 | Disk caches live under the XDG cache directory, `$XDG_CACHE_HOME/stacfs` (default `~/.cache/stacfs`), in one directory per mount that unmount removes. | DECIDED (XDG cache directory); ADOPTED (`--cache-dir`, mode `0700` and ownership checks, one directory per mount, `flock` cleanup of directories left by killed mounts) | §13 |
 | D36 | The Copernicus Data Space product zips that the server assembles per request are hidden by default. `--cdse-zip` shows them; `--no-cdse-zip` hides them and is the default. Hidden means not listed and not resolvable (`ENOENT`). | DECIDED (hidden by default, flag pair); ADOPTED (which assets are on-demand zips) | §8.7 |
-| D37 | mfusepy 3.2.0 is vendored in `stacfs/_vendor/` with local changes: it loads libfuse 3 when installed, else libfuse 2, and it sends complete attributes with directory entries (`READDIRPLUS`) when the operations set `use_readdir_plus` and libfuse is 3.17.1 or newer. The hooks skip the folder. | DECIDED (vendor, hooks skip it, readdirplus); ADOPTED (libfuse 3 first) | §10, §11 |
+| D37 | mfusepy 3.2.0 is vendored in `stacfs/_vendor/` with local changes: it loads libfuse 3 when installed, else libfuse 2, and it sends complete attributes with directory entries (`READDIRPLUS`) when the operations set `use_readdir_plus` and libfuse is 3.17.1 or newer. It adds `fuse_invalidate_path`, valid only inside a callback. The hooks skip the folder. | DECIDED (vendor, hooks skip it, readdirplus); ADOPTED (libfuse 3 first) | §10, §11 |
 
 ---
 
@@ -1240,6 +1240,13 @@ After `open`, callbacks use `fh` and do not resolve the path again.
 - Below a written-form query directory, `st_mtime` is the latest registration or commit stamp of the directories on the path, if it is later.
   The stamps increase strictly, also within one clock tick.
   Without them, a rewrite to a body with a result of the same size (`limit` 3 to 4) kept the old `status.json` in the page cache with no time bound (observed 2026-12-05).
+- After a commit of `filter.json` (§6.3), the mount drops what the kernel holds of the changed paths through `fuse_invalidate_path` (libfuse 3, D37).
+  The changed paths are each registered directory at or below the written one, and its result files.
+  The written `filter.json` itself is left out: its request is still running, and the kernel can hold its pages locked.
+  Without this, a `stat` between two writes kept the old size and `st_mtime` of `status.json` for up to `attr_timeout`, and `cat` returned the old bytes (observed 2026-12-05; `tests/mount_test.py`).
+  Residual: item folders and pages below the directory keep old attributes for up to `attr_timeout`; their content does not change.
+  Residual: a result set that runs again after `result_ttl_seconds` gets no invalidation; the stamp rule bounds staleness by `attr_timeout`.
+  Residual: under libfuse 2 the call is absent, and only the stamps apply.
 - The option values are starting points; §19 calibrates them.
   P2.6 verifies that mfusepy passes them to libfuse.
 

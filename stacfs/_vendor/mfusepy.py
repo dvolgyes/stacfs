@@ -2204,6 +2204,31 @@ def fuse_exit() -> None:
     _libfuse.fuse_exit(fuse_ptr)
 
 
+def fuse_invalidate_path(path: str, encoding: str = 'utf-8', errors: str = 'surrogateescape') -> int:
+    '''
+    Drops the attributes and the page cache that the kernel holds for ``path``
+    (see fuse.c::fuse_invalidate_path), so that the next access asks the file
+    system again.
+
+    Call it only inside a file system callback, as fuse_exit: before the
+    mount, libFUSE has no context, and fuse_get_context can crash. Do not
+    call it for the inode of the running request: in a kernel write path,
+    its pages can be locked.
+
+    Returns 0, -ENOENT for a path the kernel does not know, or -ENOSYS
+    without libFUSE 3.
+    '''
+    if fuse_version_major != 3 or not hasattr(_libfuse, 'fuse_invalidate_path'):
+        return -errno.ENOSYS
+    context = _libfuse.fuse_get_context()
+    if not context:
+        return -errno.ENOSYS
+    invalidate = _libfuse.fuse_invalidate_path
+    invalidate.argtypes = (c_void_p, c_char_p)
+    invalidate.restype = c_int
+    return invalidate(context.contents.fuse, path.encode(encoding, errors))
+
+
 class FuseOSError(OSError):
     def __init__(self, errno):  # noqa: B042
         super().__init__(errno, os.strerror(errno))

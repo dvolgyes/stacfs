@@ -61,3 +61,13 @@ def test_stamps_increase_within_one_clock_tick() -> None:
     assert queries.stamp((*MINE, "?q=inner")) == 10
     assert queries.stamp(MINE) == 9
     assert queries.stamp(COLL) == 0
+
+
+def test_below_holds_the_directory_and_those_inside_it() -> None:
+    queries = Queries(most=5)
+    inner = (*MINE, "?q=inner")
+    for path in (MINE, inner, (*COLL, "?q=minefield")):
+        queries.add(path)
+    assert queries.below(MINE) == [MINE, inner]
+    assert queries.below(inner) == [inner]
+    assert not queries.below((*COLL, "?q=none"))

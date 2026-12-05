@@ -842,9 +842,14 @@ A 512×512 window read with rasterio sent the same 6 requests with and without r
 
 `vrt/` provides GDAL VRT files whose sources are mount paths, not URLs.
 
-- `vrt/true_color.vrt` is listed when the item has assets with the common names `red`, `green`, and `blue` (from `eo:bands` or STAC 1.1 `bands`).
-- `vrt/{k1}+{k2}+….vrt` resolves for any combination of data assets, in the given band order.
+- `vrt/` is listed in an item directory that shows at least one asset.
+- `vrt/true_color.vrt` uses one-band assets with the common names `red`, `green`, and `blue` (from `eo:bands` or STAC 1.1 `bands`).
+  Among several assets with one common name, the finest grid wins, then catalog order.
+  The file is listed only when the VRT can be built; building reads metadata only, so a listing sends no request.
+- `vrt/{k1}+{k2}+….vrt` resolves for any combination of shown assets, in the given band order; it is not listed.
   Asset keys are encoded (§4.2), and a `+` inside a key is written as `%2B`.
+- An asset gives one VRT band per entry of `raster:bands` (or STAC 1.1 `bands`), with `SourceBand` 1, 2, ….
+  The band description is the encoded asset key; a band with the common name `red`, `green`, or `blue` gets that color interpretation.
 
 Each band is a `SimpleSource` with `<SourceFilename relativeToVRT="1">../assets/{key}/data.{ext}</SourceFilename>`.
 GDAL opens the VRT, then reads every source through the mount.
@@ -856,9 +861,21 @@ The VRT grid comes from STAC metadata only:
 - CRS from `proj:code`, `proj:epsg`, or `proj:wkt2`,
 - data type and nodata from `raster:bands` or STAC 1.1 `bands`.
 
-Assets with different resolutions share the finest grid; coarser sources are scaled through `SrcRect` and `DstRect`.
+Asset fields win over item properties of the same name.
+Each source also carries `SourceProperties` (size and data type), so GDAL can defer opening a source until it reads from it.
+
+The VRT covers the union of the source extents with the finest pixel size; coarser or shifted sources are placed through `SrcRect` and `DstRect`.
+Only north-up grids without rotation are accepted.
 Assets with different CRS, or with missing metadata, make the VRT resolve to `ENOENT`, and the reason goes to the error log.
 stacfs does not probe file headers to build VRTs in this version.
+
+Catalog values reach GDAL through the VRT, so they are checked before use:
+
+- The CRS comes from the first of `proj:code`, `proj:epsg`, and `proj:wkt2` that is present.
+  A code must have the form `AUTH:CODE`, and WKT must start with a CRS keyword, so GDAL never reads the value as a file name or a URL.
+- Numbers must be finite, sizes must be positive, and data types come from a fixed table (`other` and `float16` are refused).
+- Source paths are built only from encoded asset keys (§4.2) and the checked extension (§8.1), so they stay inside the item directory.
+- ElementTree writes the XML, so catalog text cannot change its structure.
 
 ### 8.6 Href redaction (D9)
 

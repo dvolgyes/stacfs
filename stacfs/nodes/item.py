@@ -18,6 +18,7 @@ from stacfs.nodes.nested import nested
 from stacfs.nodes.node import Node
 from stacfs.nodes.ready import ready
 from stacfs.nodes.source import Source
+from stacfs.nodes.vrt import vrt
 from stacfs.project.levels import LEVELS
 
 LEVEL = LEVELS["item"]
@@ -51,8 +52,8 @@ def item(
     meta = source.projections.files(
         doc, LEVEL, mount.names, taken=frozenset(table.files)
     )
+    path = "/".join((*where, mount.names.name(str(doc.get("id", "")))))
     if not rest:
-        path = "/".join((*where, mount.names.name(str(doc.get("id", "")))))
         for note in table.clashes:
             mount.log.add(path, note)
         listed = cache(lambda: _entries(mount, source, doc, table, meta))
@@ -65,6 +66,8 @@ def item(
         return nested(mount, doc.get(head), rest[1:])
     if head == "assets":
         return _asset(mount, source, doc, table.keys, rest[1:])
+    if head == "vrt" and table.keys:
+        return vrt(mount, doc, table.keys, rest[1:], f"/{path}")
     if head in table.files and len(rest) == 1:
         found = fetched(mount, source, member(doc, table.files[head]))
         if found is not None:
@@ -84,6 +87,8 @@ def _entries(
         for k in ("properties", "assets")
         if isinstance(doc.get(k), dict)
     }
+    if table.keys:
+        first["vrt"] = Folder(tuple)
     data = {n: ready(mount, source, member(doc, k)) for n, k in table.files.items()}
     return first | data | {n: Blob(d) for n, d in meta.items() if n not in first}
 

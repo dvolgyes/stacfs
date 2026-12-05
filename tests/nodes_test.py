@@ -65,6 +65,7 @@ def test_item(mount: Mount) -> None:
         "item.json",
         "properties",
         "assets",
+        "vrt",
         "B04.tif",
         "B08.jp2",
         "nohref.png",

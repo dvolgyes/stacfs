@@ -1,6 +1,7 @@
 """Backends: one contract for the STAC API and static catalogs, then each one's rules (§14)."""
 
 import json
+import time
 from collections.abc import Callable, Mapping, Sequence
 from errno import EIO
 from pathlib import Path
@@ -9,13 +10,16 @@ import httpx2
 import pytest
 
 from stacfs.backends.api import Api
+from stacfs.backends.cached import Cached
 from stacfs.backends.capabilities import Capabilities
 from stacfs.backends.cursor import Cursor
+from stacfs.backends.detect import Detected
 from stacfs.backends.items_url import items_url
 from stacfs.backends.page import PAGE_SIZE, Page
 from stacfs.backends.protocol import Backend
 from stacfs.backends.search_body import search_body
 from stacfs.backends.static import Static
+from stacfs.config.lifetimes import Lifetimes
 from stacfs.config.net import Net
 from stacfs.errors import StacError
 from stacfs.invalid import Invalid
@@ -603,4 +607,137 @@ def test_items_url_parameters() -> None:
         url
         == f"{API}/collections/a%20b/items?limit=100&bbox=1%2C2%2C3.5%2C4&datetime="
         + "2026-01-01T00%3A00%3A00Z%2F.."
+    )
+
+
+def detected(world: World, target: str | Path) -> Detected:
+    fetcher = make(world)
+    return Detected(
+        target, lambda url: Api(fetcher, url), lambda root: Static(fetcher, root)
+    )
+
+
+def test_detected_api_and_static() -> None:
+    world = World()
+    assert isinstance(detected(world, API).backend(), Api)
+    world.seen.clear()
+    found = detected(world, f"{STATIC}/catalog.json")
+    assert isinstance(found.backend(), Static)
+    assert [c["id"] for c in found.collections()] == ["c1", "c2"]
+    assert found.capabilities() == Capabilities()
+    assert found.collection("c2") is not None
+    assert found.item("c2", "c2-i0") is not None
+    assert ids(found.search(Query(bounds=Bounds(collections=frozenset({"c2"}))), None))
+    assert found.root()["id"] == "cat"
+
+
+def test_detected_local_file_is_static(tmp_path: Path) -> None:
+    root = tmp_path / "catalog.json"
+    root.write_text(json.dumps({"type": "Catalog", "id": "x", "links": []}))
+    assert isinstance(detected(World(), root).backend(), Static)
+
+
+def test_detected_refuses_other_roots_once() -> None:
+    world = World()
+    world.files[f"{STATIC}/x.json?key=s"] = item("c1", 0)
+    found = detected(world, f"{STATIC}/x.json?key=s")
+    for _ in range(2):
+        with pytest.raises(StacError) as err:
+            found.root()
+        assert err.value.code == EIO
+        assert "key=REDACTED" in err.value.message
+    assert len(world.seen) == 1
+
+
+def test_detected_failure_is_retried() -> None:
+    world = World()
+    found = detected(world, f"{STATIC}/late.json")
+    with pytest.raises(StacError):
+        found.backend()
+    world.files[f"{STATIC}/late.json"] = {"type": "Catalog", "id": "late", "links": []}
+    assert isinstance(found.backend(), Static)
+
+
+class Counting:
+    """A backend that counts calls and serves a fixed catalog."""
+
+    def __init__(self, inner: Backend) -> None:
+        self.inner = inner
+        self.calls: list[str] = []
+
+    def root(self) -> Doc:
+        self.calls.append("root")
+        return self.inner.root()
+
+    def capabilities(self) -> Capabilities:
+        self.calls.append("capabilities")
+        return self.inner.capabilities()
+
+    def collections(self) -> tuple[Doc, ...]:
+        self.calls.append("collections")
+        return self.inner.collections()
+
+    def collection(self, cid: str) -> Doc | None:
+        self.calls.append(f"collection {cid}")
+        return self.inner.collection(cid)
+
+    def item(self, cid: str, iid: str) -> Doc | None:
+        self.calls.append(f"item {cid} {iid}")
+        return self.inner.item(cid, iid)
+
+    def search(self, query: Query, cursor: Cursor | None) -> Page | Invalid:
+        self.calls.append("search")
+        return self.inner.search(query, cursor)
+
+
+def test_cached_keeps_documents_and_absence() -> None:
+    inner = Counting(api(World()))
+    cached = Cached(inner, Lifetimes())
+    for _ in range(2):
+        assert cached.root()["id"] == "api"
+        assert cached.capabilities().search
+        assert len(cached.collections()) == 2
+        assert cached.collection("c1") is not None
+        assert cached.collection("nope") is None
+        assert cached.item("c1", "c1-i0") is not None
+        assert cached.item("c1", "nope") is None
+    assert sorted(inner.calls) == sorted(
+        [
+            "root",
+            "capabilities",
+            "collections",
+            "collection c1",
+            "collection nope",
+            "item c1 c1-i0",
+            "item c1 nope",
+        ]
+    )
+
+
+def test_cached_items_expire() -> None:
+    inner = Counting(api(World()))
+    cached = Cached(inner, Lifetimes(item=0.0))
+    cached.item("c1", "c1-i0")
+    time.sleep(0.01)
+    cached.item("c1", "c1-i0")
+    assert inner.calls.count("item c1 c1-i0") == 2
+
+
+def test_cached_search_fills_the_item_cache_without_fields() -> None:
+    inner = Counting(api(World()))
+    cached = Cached(inner, Lifetimes())
+    page = cached.search(IN_C1, None)
+    assert isinstance(page, Page)
+    assert cached.item("c1", "c1-i5") == page.items[5]
+    assert not any(c.startswith("item") for c in inner.calls)
+    world = World()
+    world.landing["conformsTo"] = [CORE, SEARCH, FILTER, f"{SEARCH}#fields"]
+    inner = Counting(api(world))
+    cached = Cached(inner, Lifetimes())
+    query = Query(bounds=IN_C1.bounds, extra=(("fields", '{"include":["id"]}'),))
+    assert isinstance(cached.search(query, None), Page)
+    cached.item("c1", "c1-i5")
+    assert "item c1 c1-i5" in inner.calls
+    assert isinstance(
+        cached.search(Query(filters=(CLOUD,), sortby=(("a", "asc"),)), None), Invalid
     )

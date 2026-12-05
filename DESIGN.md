@@ -1236,7 +1236,7 @@ Result sets report reasons in `status.json` (D11).
 
 | Cache | Key | Value | Bound |
 | -- | -- | -- | -- |
-| Object cache | `(provider, kind, id)` | Parsed STAC object | TTL per kind: items `item_ttl_seconds` (3600), collections and catalog `meta_ttl_seconds` (300) |
+| Object cache | `(provider, kind, id)` | Parsed STAC object, or its absence | TTL per kind: items `item_ttl_seconds` (3600), collections and catalog `meta_ttl_seconds` (300); LRU of 4096 objects per kind and provider |
 | Result-set cache | `(scope, query key)` | `ResultSet` | `result_ttl_seconds` (300), count-bounded LRU |
 | Block cache | `(url, block index)` | 64 KiB block | `block_cache_bytes` (128 MiB) LRU |
 | Size cache | `url` | Content length and range support | Long TTL |
@@ -1265,17 +1265,23 @@ A persistent cache across mounts is deferred (§16).
 ## 14. Backends (D17)
 
 ```python
+type Doc = dict[str, object]
+
+
 class Backend(Protocol):
-    def root(self) -> dict[str, Any]: ...
+    def root(self) -> Doc: ...
     def capabilities(self) -> Capabilities: ...
-    def collections(self) -> Iterator[dict[str, Any]]: ...
-    def collection(self, cid: str) -> dict[str, Any] | None: ...
-    def item(self, cid: str, iid: str) -> dict[str, Any] | None: ...
-    def search(self, query: Query, cursor: Cursor | None) -> Page: ...
+    def collections(self) -> tuple[Doc, ...]: ...
+    def collection(self, cid: str) -> Doc | None: ...
+    def item(self, cid: str, iid: str) -> Doc | None: ...
+    def search(self, query: Query, cursor: Cursor | None) -> Page | Invalid: ...
 ```
 
-`Page` holds the items, the next cursor (or `None`), and the count with its kind.
-`Capabilities` lists: item search, CQL2 filter, `query` extension, sort, fields, collection items endpoint, queryables.
+`Page` holds the items, the next cursor (or `None`), the count with its kind, and notes for the error log.
+`Invalid` means that the backend cannot evaluate the query.
+A mapped provider is a `Detected` backend, which chooses the API or static backend from the root (§3.1).
+A `Cached` backend in front of each provider holds the object cache (§13); the items of a search page fill it unless the query restricts `fields` (§5.4).
+`Capabilities` lists: STAC API Core, item search, CQL2 filter (which includes `/queryables`), `query` extension, sort, fields, collection items endpoint.
 
 **STAC API backend:**
 reads conformance classes from the landing page, follows `next` links including method, body, and merge flags, and uses `POST /search` when item search is supported, else `GET /collections/{coll}/items`.

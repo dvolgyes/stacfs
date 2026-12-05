@@ -16,7 +16,7 @@ class Capabilities:
 
     :ivar core: STAC API Core; selects the API backend for a mapped provider.
     :ivar search: Item search (``/search``).
-    :ivar filter: The CQL2 ``filter`` extension of item search.
+    :ivar filter: The CQL2 ``filter`` extension of item search, with ``/queryables``.
     :ivar query: The ``query`` extension of item search.
     :ivar sort: The ``sort`` extension of item search.
     :ivar fields: The ``fields`` extension of item search.

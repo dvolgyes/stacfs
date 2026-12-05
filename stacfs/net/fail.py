@@ -21,4 +21,4 @@ def fail(method: str, url: str, status: int) -> NoReturn:
         StacError: Always.
     """
     code = {401: EACCES, 403: EACCES, 404: ENOENT, 410: ENOENT}.get(status, EIO)
-    raise StacError(code, f"{method} {bare(url)}: HTTP {status}")
+    raise StacError(code, f"{method} {bare(url)}: HTTP {status}", status=status)

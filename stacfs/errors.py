@@ -8,18 +8,22 @@ class StacError(Exception):
 
     :ivar code: The errno, such as ``errno.ENOENT``.
     :ivar message: The reason, with redacted URLs only.
+    :ivar status: The HTTP status that caused the error, if any.
     """
 
     code: int
     message: str
+    status: int | None
 
-    def __init__(self, code: int, message: str) -> None:
+    def __init__(self, code: int, message: str, *, status: int | None = None) -> None:
         """Create the error.
 
         Args:
             code: The errno for the FUSE boundary.
             message: The reason, with redacted URLs only; empty for an expected miss.
+            status: The HTTP status that caused the error, if any.
         """
         super().__init__(message)
         self.code = code
         self.message = message
+        self.status = status

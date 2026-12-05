@@ -163,6 +163,19 @@ def test_spool_evicts_and_reloads(tmp_path: Path) -> None:
     assert fake.downloads == 3
 
 
+def test_a_removed_spool_file_is_downloaded_again(tmp_path: Path) -> None:
+    fake = Fake(ranges=False)
+    spool = Spool(tmp_path, fake, size=1 << 30, largest=len(DATA))
+    assert spool.size(URL) == len(DATA)
+    for path in tmp_path.iterdir():
+        path.unlink()
+    assert spool.read(URL, Window(1, 4)) == DATA[1:4]
+    for path in tmp_path.iterdir():
+        path.unlink()
+    assert spool.size(URL) == len(DATA)
+    assert fake.downloads == 3
+
+
 def test_spool_limit_and_cleanup(tmp_path: Path) -> None:
     fake = Fake(ranges=False)
     spool = Spool(tmp_path, fake, size=1 << 30, largest=10)

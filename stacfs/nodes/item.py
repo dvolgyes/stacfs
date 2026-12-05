@@ -21,6 +21,7 @@ from stacfs.nodes.ready import ready
 from stacfs.nodes.source import Source
 from stacfs.nodes.unpacked import unpacked
 from stacfs.nodes.vrt import vrt
+from stacfs.nodes.zipdir import zipdir
 from stacfs.project.levels import LEVELS
 
 LEVEL = LEVELS["item"]
@@ -55,6 +56,7 @@ def item(
         where,
         zips=source.zips,
         packed=NAME if uuid else None,
+        unzip=source.packed.unzip is not None,
     )
     meta = source.projections.files(
         doc, LEVEL, mount.names, taken=frozenset((*table.files, *table.folders))
@@ -79,6 +81,11 @@ def item(
         below["vrt"] = lambda: vrt(mount, doc, table.keys, rest[1:], f"/{path}")
     if head in below:
         return below[head]()
+    if head in table.folders:
+        key = table.folders[head]
+        return zipdir(
+            mount, source, member(doc, key), rest, (path, mount.names.name(key))
+        )
     if head in table.files and len(rest) == 1:
         found = fetched(mount, source, member(doc, table.files[head]))
         if found is not None:

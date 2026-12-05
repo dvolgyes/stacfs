@@ -17,4 +17,6 @@ def unpacked(source: Source, doc: Doc) -> str | None:
     assets = doc.get("assets")
     found = assets.get(NAME) if isinstance(assets, Mapping) else None
     href = found.get("href") if isinstance(found, Mapping) else None
-    return product_id(source.spec.name, href) if source.tree is not None else None
+    return (
+        product_id(source.spec.name, href) if source.packed.tree is not None else None
+    )

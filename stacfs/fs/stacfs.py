@@ -12,6 +12,7 @@ from stacfs.fs.commit import commit
 from stacfs.fs.draft import Draft
 from stacfs.fs.guard import Guard
 from stacfs.fs.handles import Handles
+from stacfs.fs.held import Held
 from stacfs.fs.ino import ino
 from stacfs.fs.lookup import lookup
 from stacfs.fs.stat import stat
@@ -21,6 +22,7 @@ from stacfs.nodes.folder import Folder
 from stacfs.nodes.link import Link
 from stacfs.nodes.mount import Mount
 from stacfs.nodes.payload import Payload
+from stacfs.nodes.zipped import Zipped
 
 type Entry = tuple[str, dict[str, int], int]
 
@@ -98,7 +100,7 @@ class Stacfs(Surface):
         """
         with Guard(self._mount.log, path):
             held = None if fh is None else self._handles.get(fh)
-            opened = held.node() if isinstance(held, Draft) else held
+            opened = held.node() if isinstance(held, Draft | Held) else held
             if opened is None:
                 if path is None:
                     raise FuseOSError(EBADF)
@@ -201,6 +203,11 @@ class Stacfs(Surface):
                 raise FuseOSError(EISDIR)
             if isinstance(node, Link):
                 raise FuseOSError(EINVAL)
+            if isinstance(node, Zipped):
+                hold = node.unzip.hold(
+                    node.url, node.total, node.member, label=node.label
+                )
+                return self._handles.add(Held(node, number, hold))
             return self._handles.add((node, number))
 
     def read(self, path: str | None, size: int, offset: int, fh: int) -> bytes:
@@ -222,9 +229,11 @@ class Stacfs(Surface):
             opened = self._handles.get(fh)
             if opened is None:
                 raise FuseOSError(EBADF)
-            match opened if isinstance(opened, Draft) else opened[0]:
+            match opened if isinstance(opened, Draft | Held) else opened[0]:
                 case Draft(data=draft):
                     return bytes(draft[offset : offset + size])
+                case Held(zipped=zipped, hold=hold):
+                    return zipped.unzip.read(hold, offset, size)
                 case Blob(data=data):
                     return data[offset : offset + size]
                 case Payload(url=url, size=total):
@@ -232,6 +241,8 @@ class Stacfs(Surface):
 
     def release(self, path: str | None, fh: int) -> int:
         """Close an open file; a changed draft becomes the committed filter.
+
+        A zip member is unpinned in the zip cache.
 
         Args:
             path: Unused.
@@ -242,6 +253,8 @@ class Stacfs(Surface):
         """
         del path
         opened = self._handles.drop(fh)
+        if isinstance(opened, Held):
+            opened.zipped.unzip.release(opened.hold)
         if isinstance(opened, Draft) and opened.dirty:
             commit(
                 self._mount.queries, opened.where, bytes(opened.data), self._invalidate

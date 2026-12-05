@@ -6,8 +6,9 @@ from dataclasses import dataclass
 from stacfs.nodes.blob import Blob
 from stacfs.nodes.link import Link
 from stacfs.nodes.payload import Payload
+from stacfs.nodes.zipped import Zipped
 
-type Child = Folder | Blob | Payload | Link
+type Child = Folder | Blob | Payload | Link | Zipped
 
 
 @dataclass(frozen=True)

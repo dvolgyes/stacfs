@@ -128,7 +128,7 @@ def main(ctx: click.Context, *, mountpoint: Path, **options: Unpack[Options]) ->
         stack.callback(work.close)
         for gone in work.sweep():
             logger.info("removed the cache of an ended mount: {}", gone)
-        ops = build(plan, work.path / "spool", stack)
+        ops = build(plan, work.path, stack)
         names = ", ".join(spec.name for spec in plan.specs)
         logger.info("mounting {} at {}", names, mountpoint)
         launch(

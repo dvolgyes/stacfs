@@ -63,7 +63,9 @@ class ZipCache:
             lambda run: threading.Thread(target=run, daemon=True).start()
         )
 
-    def hold(self, url: str, total: int, layout: Layout, member: Member) -> Hold:
+    def hold(
+        self, url: str, total: int, layout: Layout, member: Member, *, label: str = ""
+    ) -> Hold:
         """Open a member: pin it and start its extraction when needed.
 
         Args:
@@ -71,6 +73,7 @@ class ZipCache:
             total: The zip size.
             layout: The members of the zip.
             member: A file member of ``layout``.
+            label: Names the member in the errors of its reads.
 
         Returns:
             The handle state.
@@ -81,7 +84,7 @@ class ZipCache:
             archive.want(member)
             for each in self._space.zips():
                 self._kick(each)
-        return Hold(archive, member)
+        return Hold(archive, member, label)
 
     def read(self, hold: Hold, offset: int, size: int) -> bytes:
         """Return bytes of a member after it is complete and checked.
@@ -112,7 +115,7 @@ class ZipCache:
                 self._lock.wait()
             reason = _reason(archive, index, generation)
         if reason:
-            raise StacError(EIO, reason)
+            raise StacError(EIO, ": ".join(filter(None, (hold.label, reason))))
         with (archive.origin.folder / str(index)).open("rb") as data:
             data.seek(offset)
             return data.read(size)

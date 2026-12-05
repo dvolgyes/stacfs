@@ -35,15 +35,20 @@ from stacfs.config.limits import Limits
 from stacfs.config.model import Config
 from stacfs.config.net import Net
 from stacfs.config.pc import Pc
+from stacfs.config.zips import Zips
 from stacfs.errorlog import ErrorLog
 from stacfs.errors import StacError
 from stacfs.fs.stacfs import Stacfs
 from stacfs.invalid import Invalid
 from stacfs.net.fetcher import Fetcher
+from stacfs.nodes.packed import Packed
 from stacfs.nodes.source import Source
 from stacfs.products.tree import tree
 from stacfs.providers.builtins import BUILTINS
 from stacfs.providers.spec import Spec
+from stacfs.zips.cache import ZipCache
+from stacfs.zips.space import Space
+from stacfs.zips.unzip import Unzip
 from tests.fakes import Backend
 
 ALL = (
@@ -221,20 +226,38 @@ def test_config_credentials_come_first_and_replace_builtins() -> None:
     assert isinstance(found[1].auth, Sas)
 
 
-def test_sources_read_cdse_data_through_https_alternates() -> None:
+def test_sources_read_cdse_data_through_https_alternates(tmp_path: Path) -> None:
     fetcher = Fetcher(offline(), (), Net())
-    specs = (BUILTINS["cdse"], BUILTINS["mpc"], Spec("own", "https://x.example/c.json"))
+    specs = (
+        BUILTINS["cdse"],
+        BUILTINS["mpc"],
+        BUILTINS["nbs"],
+        Spec("own", "https://x.example/c.json"),
+    )
     rule = Rule(re.compile("B04"), "red.{ext}")
     lister = tree(lambda _: {"result": []}, ttl=1.0)
+    unzip = Unzip(
+        fetcher.read,
+        ZipCache(Space(tmp_path, Zips()), lambda *_: 0, jump=1, retries=0),
+        ttl=1.0,
+    )
     found = sources(
-        specs, fetcher, Limits(), ErrorLog(), zips=True, rules=(rule,), tree=lister
+        specs,
+        fetcher,
+        Limits(),
+        ErrorLog(),
+        zips=True,
+        rules=(rule,),
+        packed=Packed(lister, unzip),
     )
     assert {
-        n: (s.alternate, s.zips, s.rules, s.tree is lister) for n, s in found.items()
+        n: (s.alternate, s.zips, s.rules, s.packed.tree, s.packed.unzip)
+        for n, s in found.items()
     } == {
-        "copernicus_dataspace": ("https", True, (rule,), True),
-        "ms_planetary_computer": (None, False, (rule,), False),
-        "own": (None, False, (rule,), False),
+        "copernicus_dataspace": ("https", True, (rule,), lister, None),
+        "ms_planetary_computer": (None, False, (rule,), None, None),
+        "met_nbs": (None, False, (rule,), None, unzip),
+        "own": (None, False, (rule,), None, None),
     }
 
 

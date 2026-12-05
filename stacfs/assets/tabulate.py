@@ -15,6 +15,7 @@ def tabulate(
     *,
     zips: bool,
     packed: str | None = None,
+    unzip: bool = False,
 ) -> Table:
     """Return the shown assets of an item and their data file names.
 
@@ -25,6 +26,8 @@ def tabulate(
         zips: Whether on-demand zips are shown (``--cdse-zip``).
         packed: The asset key shown as a directory of that name instead of
             a data file; its asset stays under ``assets/`` (§8.7).
+        unzip: Whether data files named ``*.zip`` are shown as directories
+            of that name instead (D34).
 
     Returns:
         The asset keys, data file names, and name clashes.
@@ -33,13 +36,14 @@ def tabulate(
     owners: dict[str, list[str]] = {}
     for key, asset in shown.items():
         owners.setdefault(named(key, asset, rules, where), []).append(key)
-    folders = () if packed is None else (packed,)
+    single = {name: keys[0] for name, keys in owners.items() if len(keys) == 1}
+    folders = _folders(single, packed, unzip=unzip)
     return Table(
         tuple(shown),
         {
-            name: keys[0]
-            for name, keys in owners.items()
-            if len(keys) == 1 and packed not in {name, keys[0]}
+            n: k
+            for n, k in single.items()
+            if n not in folders and k not in folders.values()
         },
         tuple(
             f"assets {', '.join(keys)} share the name {name}; none is listed under it"
@@ -48,6 +52,13 @@ def tabulate(
         ),
         folders,
     )
+
+
+def _folders(
+    single: Mapping[str, str], packed: str | None, *, unzip: bool
+) -> dict[str, str]:
+    found = {} if packed is None else {packed: packed}
+    return found | {n: k for n, k in single.items() if unzip and n.endswith(".zip")}
 
 
 def _shown(

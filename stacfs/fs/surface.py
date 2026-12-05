@@ -9,6 +9,7 @@ from stacfs.fs.commit import commit
 from stacfs.fs.draft import Draft
 from stacfs.fs.guard import Guard
 from stacfs.fs.handles import Handles
+from stacfs.fs.held import Held
 from stacfs.fs.refusals import Refusals
 from stacfs.nodes.blob import Blob
 from stacfs.nodes.mkdir import mkdir
@@ -18,7 +19,7 @@ from stacfs.nodes.rmdir import rmdir
 from stacfs.search.filterdir import filterdir
 from stacfs.search.written import Written
 
-type Opened = tuple[Blob | Payload, int] | Draft
+type Opened = tuple[Blob | Payload, int] | Draft | Held
 
 
 class Surface(Refusals):
@@ -28,7 +29,8 @@ class Surface(Refusals):
     commits it, and ``release`` commits what no flush saw (§6.3).
 
     :ivar _mount: The mount state.
-    :ivar _handles: Open files: a node and its inode number, or a draft.
+    :ivar _handles: Open files: a node and its inode number, a draft, or a
+        held zip member.
     :ivar _invalidate: Drops the kernel's attributes and pages of a mount path.
     """
 

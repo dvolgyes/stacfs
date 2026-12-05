@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 
 from stacfs.assets.rule import Rule
 from stacfs.backends.protocol import Backend
-from stacfs.products.tree import Lister
+from stacfs.nodes.packed import Packed
 from stacfs.project.projections import Projections
 from stacfs.providers.spec import Spec
 
@@ -21,7 +21,7 @@ class Source:
     :ivar rules: The asset rename rules of the config, tried before those of
         ``spec`` (§8.1).
     :ivar projections: The projected files of the documents of ``backend`` (§13).
-    :ivar tree: Loads unpacked product trees, for the Copernicus Data Space (§8.7).
+    :ivar packed: Shows packed products as directories (§8.7).
     """
 
     spec: Spec
@@ -30,4 +30,4 @@ class Source:
     zips: bool = False
     rules: tuple[Rule, ...] = ()
     projections: Projections = field(default_factory=Projections, compare=False)
-    tree: Lister | None = field(default=None, compare=False)
+    packed: Packed = field(default_factory=Packed, compare=False)

@@ -20,6 +20,7 @@ from stacfs.nodes.blob import Blob
 from stacfs.nodes.folder import Folder
 from stacfs.nodes.mount import Mount
 from stacfs.nodes.node import Node
+from stacfs.nodes.packed import Packed
 from stacfs.nodes.resolve import resolve
 from stacfs.nodes.source import Source
 from stacfs.paths.parse import parse
@@ -161,7 +162,7 @@ def using(mount: Mount, backend: Backend) -> Mount:
 
 def with_tree(mount: Mount, tree: Lister) -> Mount:
     """Give provider ``cdse`` a product tree."""
-    cdse = replace(mount.sources["cdse"], tree=tree)
+    cdse = replace(mount.sources["cdse"], packed=Packed(tree=tree))
     return replace(mount, sources=dict(mount.sources) | {"cdse": cdse})
 
 

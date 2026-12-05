@@ -67,10 +67,10 @@ def _listing(
     note: bool = False,
 ) -> Listing:
     where = "/".join((path, *names))
-    if source.tree is None:
+    if source.packed.tree is None:
         raise StacError(ENOENT, "")
     try:
-        found = source.tree(uuid, names)
+        found = source.packed.tree(uuid, names)
     except StacError as error:
         hint = (
             "the zip is readable as assets/Product/data.zip"

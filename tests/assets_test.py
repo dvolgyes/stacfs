@@ -141,3 +141,23 @@ def test_table_hides_zips_and_drops_shared_names() -> None:
     assert shown.keys == ("Product", "a", "a.tif", "b")
     assert shown.files["Product.zip"] == "Product"
     assert not tabulate([], (), where, zips=True).keys
+
+
+@pytest.mark.parametrize(
+    ("packed", "unzip", "folders", "files"),
+    [
+        (None, False, {}, {"Product.zip": "Product", "x.zip": "x", "b.jp2": "b"}),
+        ("Product", False, {"Product": "Product"}, {"x.zip": "x", "b.jp2": "b"}),
+        (None, True, {"Product.zip": "Product", "x.zip": "x"}, {"b.jp2": "b"}),
+    ],
+)
+def test_packed_products_become_folders(
+    packed: str | None, *, unzip: bool, folders: dict[str, str], files: dict[str, str]
+) -> None:
+    assets = {
+        "Product": {"href": ZIP, "type": "application/zip"},
+        "x": {"href": "https://x/x.zip"},
+        "b": {"href": "https://x/b.jp2"},
+    }
+    found = tabulate(assets, (), (CDSE, "c"), zips=True, packed=packed, unzip=unzip)
+    assert (dict(found.folders), dict(found.files)) == (folders, files)

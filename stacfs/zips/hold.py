@@ -12,7 +12,9 @@ class Hold:
 
     :ivar archive: The zip state.
     :ivar member: The member.
+    :ivar label: Names the member in error messages.
     """
 
     archive: Archive
     member: Member
+    label: str = ""

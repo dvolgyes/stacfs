@@ -7,6 +7,7 @@ from stacfs.nodes.folder import Folder
 from stacfs.nodes.link import Link
 from stacfs.nodes.node import Node
 from stacfs.nodes.payload import Payload
+from stacfs.nodes.zipped import Zipped
 
 
 def stat(node: Node, ino: int, owner: tuple[int, int], mtime: int) -> dict[str, int]:
@@ -28,6 +29,8 @@ def stat(node: Node, ino: int, owner: tuple[int, int], mtime: int) -> dict[str, 
             mode, size, links = S_IFREG | (0o644 if writable else 0o444), len(data), 1
         case Payload(size=found):
             mode, size, links = S_IFREG | 0o444, found, 1
+        case Zipped(member=member):
+            mode, size, links = S_IFREG | 0o444, member.size, 1
         case Link(target=target):
             mode, size, links = S_IFLNK | 0o777, len(target.encode()), 1
     return {

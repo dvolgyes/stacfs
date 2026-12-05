@@ -11,8 +11,8 @@ from stacfs.backends.static import Static
 from stacfs.config.limits import Limits
 from stacfs.errorlog import ErrorLog
 from stacfs.net.fetcher import Fetcher
+from stacfs.nodes.packed import Packed
 from stacfs.nodes.source import Source
-from stacfs.products.tree import Lister
 from stacfs.providers.builtins import BUILTINS
 from stacfs.providers.spec import Spec
 
@@ -25,13 +25,15 @@ def sources(
     *,
     zips: bool,
     rules: tuple[Rule, ...] = (),
-    tree: Lister | None = None,
+    packed: Packed | None = None,
 ) -> dict[str, Source]:
     """Return the providers by directory name.
 
     A built-in provider is an API; a mapped provider is detected on first
     access. The Copernicus Data Space reads data through its HTTPS alternate
     hrefs, so that a read without a login fails with ``EACCES`` (§9.2).
+    Only the Copernicus Data Space gets the product tree, and only MET
+    Norway NBS gets the zip directories (§8.7).
 
     Args:
         specs: The enabled providers.
@@ -40,12 +42,17 @@ def sources(
         log: The error log of the mount.
         zips: Whether the Copernicus Data Space shows on-demand zips.
         rules: The asset rename rules of the config, for every provider.
-        tree: Loads unpacked product trees of the Copernicus Data Space (§8.7).
+        packed: The loaders of packed product directories (§8.7).
 
     Returns:
         Directory name to provider.
     """
     cdse = BUILTINS["cdse"]
+    loaders = packed or Packed()
+    shown = {
+        cdse: Packed(tree=loaders.tree),
+        BUILTINS["nbs"]: Packed(unzip=loaders.unzip),
+    }
     return {
         spec.name: Source(
             spec,
@@ -53,7 +60,7 @@ def sources(
             "https" if spec == cdse else None,
             zips=zips and spec == cdse,
             rules=rules,
-            tree=tree if spec == cdse else None,
+            packed=shown.get(spec, Packed()),
         )
         for spec in specs
     }

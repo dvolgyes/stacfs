@@ -15,6 +15,7 @@ from stacfs.cli.credentials import DOWNLOAD, credentials
 from stacfs.cli.meta import meta
 from stacfs.cli.plan import Plan
 from stacfs.cli.sources import sources
+from stacfs.config.model import Config
 from stacfs.data.blocks import Blocks
 from stacfs.data.reader import Reader
 from stacfs.data.spool import Spool
@@ -26,13 +27,17 @@ from stacfs.net.fetcher import Fetcher
 from stacfs.net.guard import Guard
 from stacfs.net.transport import Guarded
 from stacfs.nodes.mount import Mount
+from stacfs.nodes.packed import Packed
 from stacfs.products.tree import tree
 from stacfs.providers.builtins import BUILTINS
 from stacfs.results.registry import Results
 from stacfs.search.queries import Queries
+from stacfs.zips.cache import ZipCache
+from stacfs.zips.space import Space
+from stacfs.zips.unzip import Unzip
 
 
-def build(plan: Plan, spool: Path, stack: ExitStack) -> Stacfs:
+def build(plan: Plan, work: Path, stack: ExitStack) -> Stacfs:
     """Create the clients, caches, and providers of a mount.
 
     When the Copernicus Data Space is enabled with an account, the first
@@ -40,7 +45,7 @@ def build(plan: Plan, spool: Path, stack: ExitStack) -> Stacfs:
 
     Args:
         plan: The checked inputs.
-        spool: The empty spool directory of this mount.
+        work: The directory of this mount, for ``spool/`` and ``zips/``.
         stack: Receives what must be closed at unmount.
 
     Returns:
@@ -69,13 +74,16 @@ def build(plan: Plan, spool: Path, stack: ExitStack) -> Stacfs:
         log,
         zips=plan.zips,
         rules=config.names,
-        tree=tree(Fetcher(client, (), config.net).json, ttl=lifetimes.meta),
+        packed=Packed(
+            tree(Fetcher(client, (), config.net).json, ttl=lifetimes.meta),
+            _unzip(fetcher, config, work / "zips", stack),
+        ),
     )
     cache = config.limits.cache
     reader = Reader(
         fetcher,
         Blocks.sized(cache.blocks),
-        Spool(spool, fetcher, size=cache.spool, largest=cache.largest),
+        Spool(work / "spool", fetcher, size=cache.spool, largest=cache.largest),
         ttl=lifetimes.item,
     )
     results = Results(config.limits.search, ttl=lifetimes.result)
@@ -97,6 +105,21 @@ def build(plan: Plan, spool: Path, stack: ExitStack) -> Stacfs:
         close=stack.close,
         invalidate=fuse_invalidate_path,
     )
+
+
+def _unzip(fetcher: Fetcher, config: Config, root: Path, stack: ExitStack) -> Unzip:
+    limits = config.limits.zips
+    cache = ZipCache(
+        Space(root, limits),
+        lambda url, sink, window: fetcher.download(
+            url, sink, window.stop - window.start, window=window
+        ),
+        jump=limits.jump,
+        retries=config.net.retries,
+    )
+    found = Unzip(fetcher.read, cache, ttl=config.limits.lifetimes.meta)
+    stack.callback(found.close)
+    return found
 
 
 def _login(cdse: Cdse) -> None:

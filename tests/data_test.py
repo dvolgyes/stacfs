@@ -2,7 +2,7 @@
 
 import threading
 import time
-from errno import EIO
+from errno import EACCES, EIO, ENOENT
 from pathlib import Path
 from typing import IO
 
@@ -27,6 +27,8 @@ class Fake:
     reads: list[Window]
     downloads: int
     delay: float
+    sizes: int
+    fail: int | None
 
     def __init__(
         self, data: bytes = DATA, *, ranges: bool = True, head: bool = True
@@ -37,6 +39,8 @@ class Fake:
         self.reads = []
         self.downloads = 0
         self.delay = 0.0
+        self.sizes = 0
+        self.fail = None
 
     def read(self, url: str, window: Window) -> bytes | None:
         assert url == URL
@@ -45,6 +49,9 @@ class Fake:
         return self.data[window.start : window.stop] if self.ranges else None
 
     def size(self, url: str) -> int | None:
+        self.sizes += 1
+        if self.fail is not None:
+            raise StacError(self.fail, f"HEAD {url}: failed")
         return len(self.data) if self.head else None
 
     def download(self, url: str, sink: IO[bytes], limit: int) -> int:
@@ -172,3 +179,28 @@ def test_size_order(tmp_path: Path) -> None:
     fresh = reader(tmp_path, fake)
     assert fresh.size(URL, None) == len(DATA)
     assert fake.downloads == 1
+
+
+def test_absence_is_remembered(tmp_path: Path) -> None:
+    fake = Fake()
+    fake.fail = ENOENT
+    r = reader(tmp_path, fake)
+    for _ in range(3):
+        with pytest.raises(StacError) as caught:
+            r.size(URL, None)
+        assert caught.value.code == ENOENT
+    assert fake.sizes == 1
+    assert r.known(URL, None) is None
+
+
+@pytest.mark.parametrize("code", [EIO, EACCES])
+def test_other_failures_are_asked_again(tmp_path: Path, code: int) -> None:
+    fake = Fake()
+    fake.fail = code
+    r = reader(tmp_path, fake)
+    for _ in range(2):
+        with pytest.raises(StacError):
+            r.size(URL, None)
+    assert fake.sizes == 2
+    fake.fail = None
+    assert r.size(URL, None) == len(DATA)

@@ -1,5 +1,6 @@
 """Reads of asset data files: size, strategy, bytes (§8.2, §8.3)."""
 
+from errno import ENOENT
 from typing import Literal
 
 from stacfs.cache.bound import Bound
@@ -8,6 +9,7 @@ from stacfs.data.blocks import Blocks
 from stacfs.data.cached import cached
 from stacfs.data.remote import Remote
 from stacfs.data.spool import Spool
+from stacfs.errors import StacError
 from stacfs.net.window import Window
 
 type Access = Literal["range", "spool"]
@@ -23,14 +25,15 @@ class Reader:
     :ivar _remote: Sends the requests.
     :ivar _blocks: The block cache.
     :ivar _spool: The disk spool.
-    :ivar _sizes: URL to the size from the server or the spool.
+    :ivar _sizes: URL to the size from the server or the spool, or to the
+        error that said the object does not exist.
     :ivar _access: URL to its strategy.
     """
 
     _remote: Remote
     _blocks: Blocks
     _spool: Spool
-    _sizes: Memo[str, int]
+    _sizes: Memo[str, int | StacError]
     _access: Memo[str, Access]
 
     def __init__(
@@ -53,17 +56,27 @@ class Reader:
     def size(self, url: str, declared: object) -> int:
         """Return the object size: ``file:size``, else HEAD, else the spool.
 
+        An object that does not exist stays absent for the size TTL, so
+        each later lookup of it sends no request.
+
         Args:
             url: The object URL.
             declared: The asset's ``file:size``; used when a positive integer.
 
         Returns:
             The size in bytes.
+
+        Raises:
+            StacError: ``ENOENT`` when the object does not exist; other
+                failures of the request.
         """
         found = self.known(url, declared)
         if found is not None:
             return found
-        return self._sizes.get(url, lambda: self._measure(url))
+        held = self._sizes.get(url, lambda: self._measure(url))
+        if isinstance(held, StacError):
+            raise StacError(held.code, held.message, status=held.status)
+        return held
 
     def known(self, url: str, declared: object) -> int | None:
         """Return the size that :meth:`size` gives without a request, else ``None``.
@@ -82,7 +95,7 @@ class Reader:
         ):
             return declared
         found = self._sizes.find(url)
-        return found[0] if found else None
+        return found[0] if found and isinstance(found[0], int) else None
 
     def strategy(self, url: str) -> Access | None:
         """Return the strategy of ``url`` when a read found it, else ``None``."""
@@ -133,6 +146,11 @@ class Reader:
             self._access.put(url, "spool")
         return self._spool.read(url, window)
 
-    def _measure(self, url: str) -> int:
-        found = self._remote.size(url)
+    def _measure(self, url: str) -> int | StacError:
+        try:
+            found = self._remote.size(url)
+        except StacError as exc:
+            if exc.code != ENOENT:
+                raise
+            return StacError(exc.code, exc.message, status=exc.status)
         return found if found is not None else self._spool.size(url)

@@ -810,6 +810,9 @@ All observed range-capable providers answer 206 also without `Accept-Ranges` (sw
 3. the spool, for objects without `Content-Length` and below `max_spool_bytes`.
 
 If none succeeds, `getattr` fails with `EIO`.
+An object that does not exist (HTTP 404 or 410) gives `ENOENT`.
+The size cache keeps the absence, so that a walk does not ask the server again for each lookup.
+Other failures are not kept.
 stacfs never reports size 0 for a real object, because GDAL then treats the file as empty.
 
 ### 8.4 Read coalescing
@@ -1298,7 +1301,7 @@ Result sets report reasons in `status.json` (D11).
 | Projection cache | Identity of a cached object, its directory kind, and the names taken by data files | The projected files of the object (§7); the entry keeps the object, so the identity cannot be reused | 16 MiB of projected bytes per provider, LRU |
 | Result-set cache | `(scope, query key)` | `ResultSet` | `result_ttl_seconds` (300), count-bounded LRU |
 | Block cache | `(url, block index)` | 64 KiB block | `block_cache_bytes` (128 MiB) LRU |
-| Size cache | `url` | Content length and range support | Long TTL |
+| Size cache | `url` | Content length and range support, or the absence of the object (HTTP 404 or 410) | Long TTL |
 | Spool | `url` | Full object on disk | `spool_bytes` total, LRU, under the cache directory of the mount |
 | Zip member attributes | `(url, total size)` | Central directory of a zip (§8.7) | Catalog TTL |
 | Zip cache | `(url, total size, member index)` | Extracted, checked member on disk | `max_zip_products` (3) zips, `zip_cache_bytes` (8 GiB), `zip_idle_seconds` (1800), LRU by zip, under the cache directory of the mount (§8.7) |

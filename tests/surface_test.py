@@ -7,8 +7,8 @@ from errno import EACCES, EBADF, EFBIG, EINVAL, ENOENT, ENOSPC
 from pathlib import Path
 
 import pytest
-from mfusepy import FuseOSError
 
+from stacfs._vendor.mfusepy import FuseOSError
 from stacfs.fs.draft import LARGEST
 from stacfs.fs.stacfs import Stacfs
 from stacfs.paths.reserved import RESULT_FILES

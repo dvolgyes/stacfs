@@ -4,8 +4,8 @@ from errno import EIO
 from types import TracebackType
 
 from loguru import logger
-from mfusepy import FuseOSError
 
+from stacfs._vendor.mfusepy import FuseOSError
 from stacfs.errorlog import ErrorLog
 from stacfs.errors import StacError
 

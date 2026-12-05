@@ -3,8 +3,7 @@
 import os
 from errno import EBADF, EINVAL, ENOENT, EROFS
 
-from mfusepy import FuseOSError
-
+from stacfs._vendor.mfusepy import FuseOSError
 from stacfs.fs.draft import Draft
 from stacfs.fs.guard import Guard
 from stacfs.fs.handles import Handles

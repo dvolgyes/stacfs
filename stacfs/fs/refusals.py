@@ -3,7 +3,7 @@
 from errno import EROFS
 from typing import NoReturn
 
-from mfusepy import FuseOSError
+from stacfs._vendor.mfusepy import FuseOSError
 
 
 class Refusals:

@@ -2,8 +2,7 @@
 
 from pathlib import Path
 
-from mfusepy import FUSE
-
+from stacfs._vendor.mfusepy import FUSE
 from stacfs.fs.stacfs import Stacfs
 
 

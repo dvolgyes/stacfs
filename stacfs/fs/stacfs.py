@@ -6,8 +6,7 @@ from errno import EACCES, EBADF, EINVAL, EISDIR, ENOTDIR
 from pathlib import PurePosixPath
 from typing import ClassVar
 
-from mfusepy import FuseOSError
-
+from stacfs._vendor.mfusepy import FuseOSError
 from stacfs.fs.draft import Draft
 from stacfs.fs.guard import Guard
 from stacfs.fs.handles import Handles

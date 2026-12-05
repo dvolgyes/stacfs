@@ -6,8 +6,8 @@ from errno import EACCES, EBADF, EINVAL, EIO, EISDIR, ENOENT, ENOTDIR, EROFS
 from pathlib import Path
 
 import pytest
-from mfusepy import FuseOSError
 
+from stacfs._vendor.mfusepy import FuseOSError
 from stacfs.backends.cursor import Cursor
 from stacfs.backends.page import Page
 from stacfs.fs.ino import FLOOR, ino

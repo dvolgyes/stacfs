@@ -689,6 +689,10 @@ class Counting:
         self.calls.append("search")
         return self.inner.search(query, cursor)
 
+    def queryables(self, cid: str | None) -> Doc | None:
+        self.calls.append(f"queryables {cid}")
+        return self.inner.queryables(cid)
+
 
 def test_cached_keeps_documents_and_absence() -> None:
     inner = Counting(api(World()))
@@ -741,3 +745,40 @@ def test_cached_search_fills_the_item_cache_without_fields() -> None:
     assert isinstance(
         cached.search(Query(filters=(CLOUD,), sortby=(("a", "asc"),)), None), Invalid
     )
+
+
+QUERYABLES: Doc = {
+    "$schema": "https://json-schema.org/draft/2019-09/schema",
+    "type": "object",
+    "properties": {"eo:cloud_cover": {"type": "number"}},
+}
+
+
+def test_api_queryables_of_the_api_and_of_a_collection() -> None:
+    world = World()
+    world.files[f"{API}/queryables"] = QUERYABLES
+    world.files[f"{API}/collections/a%2Fb/queryables"] = QUERYABLES | {"title": "ab"}
+    backend = api(world)
+    assert backend.queryables(None) == QUERYABLES
+    assert backend.queryables("a/b") == QUERYABLES | {"title": "ab"}
+    assert backend.queryables("c1") is None
+
+
+def test_detected_passes_queryables_through() -> None:
+    world = World()
+    world.files[f"{API}/queryables"] = QUERYABLES
+    assert detected(world, API).queryables(None) == QUERYABLES
+    world.seen.clear()
+    assert detected(world, f"{STATIC}/catalog.json").queryables(None) is None
+    assert all("queryables" not in str(r.url) for r in world.seen)
+
+
+def test_cached_keeps_queryables_and_their_absence() -> None:
+    world = World()
+    world.files[f"{API}/queryables"] = QUERYABLES
+    inner = Counting(api(world))
+    cached = Cached(inner, Lifetimes())
+    for _ in range(2):
+        assert cached.queryables(None) == QUERYABLES
+        assert cached.queryables("c1") is None
+    assert inner.calls == ["queryables None", "queryables c1"]

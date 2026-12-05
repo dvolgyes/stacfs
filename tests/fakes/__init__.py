@@ -34,6 +34,11 @@ ZIP = (
     "Products(1765043e-0a90-53e1-b0ca-931e3dee10db)/$value"
 )
 DATA = bytes(range(256)) * 400
+QUERYABLES: Doc = {
+    "type": "object",
+    "properties": {"eo:cloud_cover": {"type": "number"}},
+    "links": [{"rel": "self", "href": "https://x/queryables?token=t"}],
+}
 
 ITEM: Doc = {
     "type": "Feature",
@@ -96,6 +101,9 @@ class Backend:
     def search(self, query: Query, cursor: Cursor | None) -> Page | Invalid:
         self.searches += 1
         return Page((ITEM, {"id": "title"}, {"id": ".hidden"}))
+
+    def queryables(self, cid: str | None) -> Doc | None:
+        return QUERYABLES if cid in {None, "a/b"} else None
 
 
 class Refusing(Backend):

@@ -16,6 +16,7 @@ from stacfs.nodes.mount import Mount
 from stacfs.nodes.nested import nested
 from stacfs.nodes.node import Node
 from stacfs.nodes.pages import pages
+from stacfs.nodes.queryables import NAME, queryables
 from stacfs.nodes.source import Source
 from stacfs.paths.page_name import page_name
 from stacfs.paths.reserved import NEXT, PAGES
@@ -54,15 +55,21 @@ def collection(
     meta = source.projections.files(doc, LEVEL, mount.names)
     if not rest:
         return Folder(
-            lambda: list(_entries(mount, source, cid, doc, meta)),
+            lambda: [
+                *_entries(mount, source, cid, doc, meta),
+                *([NAME] if source.backend.capabilities().filter else []),
+            ],
             writable=True,
             known=lambda: _entries(mount, source, cid, doc, meta),
         )
     head = rest[0]
-    if head == "summaries":
-        return nested(mount, doc.get(head), rest[1:])
-    if head == "assets":
-        return _asset(mount, source, doc, rest[1:])
+    below = {
+        "summaries": lambda: nested(mount, doc.get(head), rest[1:]),
+        "assets": lambda: _asset(mount, source, doc, rest[1:]),
+        NAME: lambda: queryables(source, cid, rest[1:]),
+    }
+    if head in below:
+        return below[head]()
     if head in {NEXT, PAGES}:
         walk = listing(mount, source, cid)
         return pages(mount, walk, rest, where=("/" + "/".join(rest), ""))

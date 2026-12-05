@@ -17,8 +17,8 @@ OBJECTS = 4096
 class Cached:
     """A backend whose documents are kept for their lifetime.
 
-    The root, the collection list, and collections live ``meta_ttl_seconds``;
-    items live ``item_ttl_seconds``. Each cache holds at most ``OBJECTS``
+    The root, the collection list, collections, and queryables live
+    ``meta_ttl_seconds``; items live ``item_ttl_seconds``. Each cache holds at most ``OBJECTS``
     entries, least recently used first out. A missing document is kept like
     a found one. Search pages are not kept, but their items fill the item
     cache unless the query restricts ``fields``.
@@ -28,6 +28,7 @@ class Cached:
     :ivar _listing: The collection list.
     :ivar _colls: Collections by ID.
     :ivar _items: Items by collection and item ID.
+    :ivar _queryables: Queryables of the source (key ``()``) and of collections.
     """
 
     _backend: Backend
@@ -35,6 +36,7 @@ class Cached:
     _listing: Memo[str, tuple[Doc, ...]]
     _colls: Memo[str, Doc | None]
     _items: Memo[tuple[str, str], Doc | None]
+    _queryables: Memo[tuple[str, ...], Doc | None]
 
     def __init__(self, backend: Backend, lifetimes: Lifetimes) -> None:
         """Create empty caches.
@@ -49,6 +51,7 @@ class Cached:
         self._listing = Memo(Bound(ttl=lifetimes.meta, items=1))
         self._colls = Memo(meta)
         self._items = Memo(Bound(ttl=lifetimes.item, items=OBJECTS))
+        self._queryables = Memo(meta)
 
     def root(self) -> Doc:
         """Return the cached root document."""
@@ -83,6 +86,11 @@ class Cached:
             if isinstance(cid, str) and isinstance(iid, str):
                 self._items.put((cid, iid), doc)
         return page
+
+    def queryables(self, cid: str | None) -> Doc | None:
+        """Return the cached queryables of the source or of collection ``cid``."""
+        key = () if cid is None else (cid,)
+        return self._queryables.get(key, lambda: self._backend.queryables(cid))
 
     def _fresh(self) -> tuple[Doc, Capabilities]:
         return self._backend.root(), self._backend.capabilities()

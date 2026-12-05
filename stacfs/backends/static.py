@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from errno import EIO
+from functools import partial
 from pathlib import Path
 from urllib.parse import quote, urljoin
 
@@ -9,6 +10,7 @@ from stacfs.backends.absent import absent
 from stacfs.backends.capabilities import Capabilities
 from stacfs.backends.cursor import Cursor
 from stacfs.backends.doc import Doc
+from stacfs.backends.load import load
 from stacfs.backends.local import local
 from stacfs.backends.local_query import local_query
 from stacfs.backends.page import PAGE_SIZE, Page
@@ -85,7 +87,7 @@ class Static:
         if isinstance(self._target, Path):
             doc = normalize(local(self._target, self._limit), self._target).doc
         else:
-            doc = self._load(self._target)
+            doc = load(self._fetcher, self._target)
         if doc.get("type") not in _ROOTS:
             raise StacError(EIO, "the root is neither a Catalog nor a Collection")
         return doc
@@ -109,7 +111,7 @@ class Static:
             return None
         hit = self._index.find((cid, iid))
         for url in (*(hit or ()), *_guess(tree.urls[cid], iid)):
-            found = absent(self._load, url)
+            found = absent(partial(load, self._fetcher), url)
             if found is not None and found.get("id") == iid:
                 return _own(found, cid)
         for url in tree.items[cid][: self._scan]:
@@ -152,20 +154,21 @@ class Static:
             "exact" if exact else "unknown",
         )
 
+    def queryables(self, cid: str | None) -> Doc | None:
+        """Return ``None``: a static catalog has no queryables."""
+        del cid
+
     def _fresh(self) -> Tree:
         url = None if isinstance(self._target, Path) else self._target
-        tree = walk(self.root(), url, self._load, self._scan)
+        tree = walk(self.root(), url, partial(load, self._fetcher), self._scan)
         for note in tree.notes:
             self._log(note)
         return tree
 
     def _read(self, cid: str, url: str) -> Doc:
-        doc = _own(self._load(url), cid)
+        doc = _own(load(self._fetcher, url), cid)
         self._index.put((cid, str(doc.get("id"))), url)
         return doc
-
-    def _load(self, url: str) -> Doc:
-        return normalize(self._fetcher.json(url), url).doc
 
 
 def _own(doc: Doc, cid: str) -> Doc:

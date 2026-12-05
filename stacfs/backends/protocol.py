@@ -42,3 +42,10 @@ class Backend(Protocol):
         ``Invalid`` means that the source cannot evaluate ``query``.
         """
         ...
+
+    def queryables(self, cid: str | None) -> Doc | None:
+        """Return the queryables of the source, or of collection ``cid``.
+
+        ``None`` means that the source does not offer them (§6.4).
+        """
+        ...

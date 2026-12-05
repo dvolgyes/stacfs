@@ -1,7 +1,7 @@
 """Provider directories: ``{p}/`` (§3, §3.1, D33)."""
 
 from errno import ENOENT
-from functools import cache, partial
+from functools import cache
 
 from stacfs.errors import StacError
 from stacfs.nodes.blob import Blob
@@ -11,7 +11,11 @@ from stacfs.nodes.dirnames import dirnames
 from stacfs.nodes.folder import Folder
 from stacfs.nodes.mount import Mount
 from stacfs.nodes.node import Node
+from stacfs.nodes.queryables import NAME, queryables
 from stacfs.nodes.rootfile import NAMES, rootfile
+from stacfs.nodes.source import Source
+
+FIXED = frozenset({*NAMES, NAME})
 
 
 def provider(mount: Mount, name: str, rest: tuple[str, ...]) -> Node:
@@ -30,19 +34,10 @@ def provider(mount: Mount, name: str, rest: tuple[str, ...]) -> Node:
     """
     source = mount.sources[name]
     if not rest:
-        shown = cache(partial(dirnames, mount, source))
-        files = cache(
-            lambda: {n: d for n in NAMES if (d := rootfile(source, n)) is not None}
-        )
-        return Folder(
-            lambda: [*files(), *shown().values()],
-            writable=True,
-            known=lambda: {
-                **{n: Blob(d) for n, d in files().items()},
-                **{n: Folder(tuple, writable=True) for n in shown().values()},
-            },
-        )
+        return _listing(mount, source)
     head = rest[0]
+    if head == NAME:
+        return queryables(source, None, rest[1:])
     if head in NAMES:
         data = rootfile(source, head)
         if len(rest) > 1 or data is None:
@@ -52,3 +47,24 @@ def provider(mount: Mount, name: str, rest: tuple[str, ...]) -> Node:
     if found is None:
         raise StacError(ENOENT, "")
     return collection(mount, source, (source.spec.name, head), found, rest[1:])
+
+
+def _listing(mount: Mount, source: Source) -> Folder:
+    colls = cache(
+        lambda: [n for n in dirnames(mount, source).values() if n not in FIXED]
+    )
+    files = cache(
+        lambda: {n: d for n in NAMES if (d := rootfile(source, n)) is not None}
+    )
+    return Folder(
+        lambda: [
+            *files(),
+            *([NAME] if source.backend.capabilities().filter else []),
+            *colls(),
+        ],
+        writable=True,
+        known=lambda: {
+            **{n: Blob(d) for n, d in files().items()},
+            **{n: Folder(tuple, writable=True) for n in colls()},
+        },
+    )

@@ -670,6 +670,9 @@ The server validates semantics.
 On a server error, `status.json` contains the HTTP status and the server's error body, with secrets redacted.
 
 `/{p}/queryables.json` and `/{p}/{coll}/queryables.json` show the server's queryables, when offered.
+They are listed when the API conforms to the `filter` extension of item search, and fetched on first access, not by a listing.
+A server that answers 404 has none: the file does not exist.
+Hrefs in them are redacted (§8.6).
 The earlier `search_schema.json` is removed: STAC APIs do not publish a JSON Schema for the search body, and the old design fetched it from the mount's own path.
 
 ### 6.5 Filter inheritance (D25, D28)

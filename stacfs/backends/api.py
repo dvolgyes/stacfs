@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Callable
+from functools import partial
 from urllib.parse import quote
 
 from stacfs.backends.absent import absent
@@ -10,6 +11,7 @@ from stacfs.backends.cursor import Cursor
 from stacfs.backends.doc import Doc
 from stacfs.backends.follow import follow
 from stacfs.backends.items_url import items_url
+from stacfs.backends.load import load
 from stacfs.backends.page import PAGE_SIZE, Page
 from stacfs.backends.reply import reply
 from stacfs.backends.search_body import search_body
@@ -20,7 +22,6 @@ from stacfs.errors import StacError
 from stacfs.invalid import Invalid
 from stacfs.net.fetcher import Fetcher
 from stacfs.query.model import Query
-from stacfs.stac.normalize import normalize
 
 _NOT_IMPLEMENTED = 501
 
@@ -79,7 +80,7 @@ class Api:
         url, seen = f"{self._url}/collections", set[str]()
         for _ in range(self._pages):
             seen.add(url)
-            doc = self._get(url)
+            doc = load(self._fetcher, url)
             _merge(found, doc.get("collections"), self._log)
             nxt = follow(doc, self._url, None)
             if isinstance(nxt, str):
@@ -111,22 +112,27 @@ class Api:
             cursor = first
         payload = json.loads(cursor.body or "{}") if cursor.method == "POST" else None
         try:
-            doc = self._get(cursor.url, payload=payload)
+            doc = load(self._fetcher, cursor.url, payload=payload)
         except StacError as err:
             if err.status == _NOT_IMPLEMENTED and cursor.method == "GET":
                 return Page(())
             raise
         return reply(doc, follow(doc, self._url, cursor.body))
 
-    def _root(self) -> Doc:
-        found = absent(self._get, self._url)
-        return self._get(f"{self._url}/") if found is None else found
+    def queryables(self, cid: str | None) -> Doc | None:
+        """Return ``/queryables`` or ``/collections/{cid}/queryables``; ``None`` after a 404.
 
-    def _get(self, url: str, *, payload: Doc | None = None) -> Doc:
-        return normalize(self._fetcher.json(url, payload=payload), url).doc
+        The document is a JSON Schema, not a STAC object, so it is not normalized.
+        """
+        path = "" if cid is None else f"/collections/{quote(cid, safe='')}"
+        return absent(self._fetcher.json, f"{self._url}{path}/queryables")
+
+    def _root(self) -> Doc:
+        found = absent(partial(load, self._fetcher), self._url)
+        return load(self._fetcher, f"{self._url}/") if found is None else found
 
     def _find(self, url: str, ident: str) -> Doc | None:
-        doc = absent(self._get, url)
+        doc = absent(partial(load, self._fetcher), url)
         return doc if doc is not None and doc.get("id") == ident else None
 
 

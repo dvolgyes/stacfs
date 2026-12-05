@@ -99,6 +99,10 @@ class Detected:
         """Return one search page of the chosen backend."""
         return self.backend().search(query, cursor)
 
+    def queryables(self, cid: str | None) -> Doc | None:
+        """Return the queryables of the chosen backend."""
+        return self.backend().queryables(cid)
+
     def _choose(self) -> Backend | str:
         if isinstance(self._target, Path):
             return self._static(self._target)

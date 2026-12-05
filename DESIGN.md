@@ -50,6 +50,7 @@ Decision states used in this document:
 | D31 | Every directory that lists items is paged: it lists page 1, a link `@next`, and a directory `@page/` with one directory per page. Page `n` is reached by walking server `next` links (D20). `@page/` lists every page when the exact count is known and the page count is at most 9999; otherwise it lists the reached pages and one more. Page names have exactly 4 digits (`0001` to `9999`), without aliases. One lookup walks at most 100 pages. | DECIDED (paging in the namespace, `@next`, numbered pages when the count is known, 4-digit names, walk limit 100, listing limit 9999); ADOPTED (names `@page` and `@prev`, listing rule) | §5.6 |
 | D32 | The Copernicus Data Space product is shown unpacked: `{id}/Product/` holds the SAFE tree from the OData `Nodes` listing, and `Product.zip` is not listed when the tree is available. | DECIDED (unpacked tree by default, zip only when the tree is missing); ADOPTED (directory name, availability by href form) | §8.7 |
 | D33 | MET Norway NBS collection directories are named after the collection title (`S2A-MSI-L2A`) instead of the UUID collection ID, by a trusted rule in the built-in record. | DECIDED (title names); ADOPTED (UUID fallback, `collections=` accepts both) | §3.1 |
+| D34 | MET Norway NBS zip products are shown as a directory named after the zip (`product.zip/`). The first lookup inside it reads the central directory once and caches the member attributes; entries are listed in zip order. `open` of a member starts one range stream that extracts it and then the other members in the background; a read waits until its member passes the CRC-32 check. Only extracted members are cached, for at most 3 zips, 8 GiB, and 30 minutes without use. | DECIDED (directory form, lazy open, cached attributes, zip order, stream extraction after `open` only, background extraction, serve after CRC-32, no zip kept, 3 zips, 8 GiB, 30 min, `zip_jump_bytes` 64 MiB, fsspec kept as a dependency); ADOPTED (cache on disk under `cache_dir`, one thread per zip, members through `zipfile` and `zlib` instead of fsspec `ZipFileSystem`, eviction rules) | §8.7 |
 
 ---
 
@@ -152,7 +153,7 @@ Dependency rules:
             ├── item.json      full object; projection files (§7)
             ├── properties/{key}
             ├── {name}.{ext}   asset data, for example B04.tif (§8.1)
-            ├── Product/       unpacked product tree, by provider rule (§8.7)
+            ├── Product/, product.zip/   unpacked product trees, by provider rule (§8.7)
             ├── assets/{key}/
             │   ├── asset.json
             │   ├── href       redacted (§8.6)
@@ -209,7 +210,7 @@ Providers come from three sources:
    | `earth_search` | `--provider-earth-search` / `--no-provider-earth-search` | `https://earth-search.aws.element84.com/v1` | None; anonymous S3 in `us-west-2`. `naip` and `landsat-c2-l2` are requester-pays and need AWS credentials. | `{key}.{ext}` |
    | `copernicus_dataspace` | `--provider-cdse` / `--no-provider-cdse` | `https://stac.dataspace.copernicus.eu/v1` | Catalog and search anonymous; data needs a CDSE account (free registration): login with `--cdse-user` / `--cdse-pass` or `CDSE_USERNAME` / `CDSE_PASSWORD` (D30, §9.2) | `{key}.{ext}` (keys are already `B04_10m`); rule: `Product` → unpacked tree `Product/` (D32, §8.7) |
    | `nasa_maap` | `--provider-maap` / `--no-provider-maap` | `https://stac.maap-project.org` | None; anonymous S3 | `{key}.{ext}` |
-   | `met_nbs` | `--provider-nbs` / `--no-provider-nbs` | `https://nbs.csw.met.no/stac` | None; anonymous HTTPS | Rule: key `WWW:DOWNLOAD-1.0-http--download` → `product.{ext}`; collection directories named by title (D33) |
+   | `met_nbs` | `--provider-nbs` / `--no-provider-nbs` | `https://nbs.csw.met.no/stac` | None; anonymous HTTPS | Rule: key `WWW:DOWNLOAD-1.0-http--download` → `product.{ext}`; zip products as directory `product.zip/` (D34, §8.7); collection directories named by title (D33) |
 
    Selection (D29): the owner chose Earth Search and Copernicus Data Space, and asked for further NASA, USGS, and Norwegian providers only when their data is readable without an account.
    Each of the further providers passed an anonymous 16-byte range read on 2026-12-05 (§19.1).
@@ -839,7 +840,8 @@ Redacted hrefs serve provenance only; the agent reads data through the asset dat
 
 A trusted rule in a built-in provider record can show the contents of a packed product as a directory.
 Catalog data cannot create or change such a rule.
-The only rule is in the `copernicus_dataspace` record (§3.1), for the asset `Product`:
+Two built-in records have such rules: `copernicus_dataspace` for the asset `Product`, from the OData listing (below), and `met_nbs` for zip assets (D34, below).
+The `copernicus_dataspace` rule:
 
 ```
 {id}/
@@ -871,6 +873,81 @@ The only rule is in the `copernicus_dataspace` record (§3.1), for the asset `Pr
 
 Observed 2026-12-05 on one Sentinel-2 L2A product: the tree has 14 directories and 95 files and needs 14 listing requests (0.7 s); the STAC item has 47 assets.
 The 67 086 418-byte zip of the same product holds the same 95 files with equal names and sizes (contents not compared), so for this product the zip holds no information that the tree lacks (D32).
+
+#### Zip products of `met_nbs` (D34)
+
+The `met_nbs` record shows each zip asset as a directory with the name of its data file, `product.zip/`, instead of the file.
+
+```
+{id}/
+├── product.zip/                     members of the zip as files
+│   └── S2A_MSIL2A_….SAFE/
+│       ├── manifest.safe
+│       └── GRANULE/…/IMG_DATA/R10m/T35XMH_…_B02_10m.jp2
+└── assets/WWW:DOWNLOAD-1.0-http--download/data.zip   the zip bytes (§8.1)
+```
+
+- **Availability.** The rule applies to an asset whose data file name (§8.1) ends in `.zip`.
+  The decision uses the name only, so listing an item directory costs no request and does not open the zip.
+- **Member attributes.** The first lookup or listing inside `product.zip/` reads the end of the zip with one closed range request of the last 1 MiB through `fetch.py` (D22); a larger central directory takes one more request.
+  The standard-library `zipfile` parses it from a read-only file object over these bytes; stacfs never gives a URL to `zipfile` or fsspec.
+  stacfs caches the attributes of every member: index, path, size, compressed size, compression method, flags, local header offset, CRC-32, and modification time.
+  Later listings, lookups, and `stat` calls use the cache and send no request; they never start an extraction.
+  The cache key is the zip URL and its total size (§8.3); another total size reloads the central directory and drops the extracted members.
+  The cache follows the catalog TTL.
+- **Order.** A directory inside `product.zip/` lists its entries in the order of their first member in the zip (local header offset), not by name.
+  `ls` sorts by name; `ls -U`, `find`, and `os.scandir` keep the zip order.
+- **Names.** Member paths are untrusted.
+  Each path component must match `[A-Za-z0-9][A-Za-z0-9._-]{0,254}`; a member with another component (empty, `.`, `..`, or other characters) is not listed, and the error log names the item.
+  Directories come from the member paths.
+  Member paths never become local paths: extracted members are stored as `{cache_dir}/zips/{n}/{index}`, where `n` is a counter per zip in this mount.
+- **Extraction.** `open` of a member that is not yet extracted starts one stream: a closed range request from the member's local header offset to the end of the member data, before the central directory.
+  One thread per zip reads the stream and extracts each member in turn into the zip cache:
+  - The local header must have the zip signature, and the method and name of the central directory entry.
+    Sizes and CRC-32 come from the central directory, because a local header can leave them zero (a data descriptor follows the data).
+  - Method 0 (stored) is copied; method 8 (deflate) is inflated with `zlib` (raw deflate).
+    Another method, or an encrypted member, fails that member.
+  - Output above the size in the central directory stops the member at once, so a member cannot expand beyond its declared size.
+  - After the data, the size and CRC-32 must equal the central directory values; then the member is complete.
+    A mismatch fails that member, and its file is removed.
+  - The stream skips members that are already complete; when the bytes to skip exceed `zip_jump_bytes` (default 64 MiB), the stream ends and a new one starts at the next member that is not complete.
+  - After the last member, a new stream starts at the first member that is not complete, so the members before the opened one follow.
+- **Reads.** `open` returns at once.
+  A `read` waits until its member is complete and checked, then serves from the zip cache; stacfs serves no byte before the CRC-32 check.
+  A read of a member that failed gives `EIO`, and the error log names the member and `assets/{key}/data.zip`.
+  When `open` asks for a member that the running stream reaches within `zip_jump_bytes`, the read waits for that stream.
+  Otherwise the running stream ends at once, unless a read waits for its current member, then after that member; a member it leaves partial is discarded.
+  A new stream starts at the requested member; the skipped members stay in the order.
+  A stream that fails is retried by the transport (§9); then it restarts at the first member that is not complete, and after the retries the waiting reads fail with `EIO`.
+- **Zip cache.** The zip cache holds only extracted members on disk under `{cache_dir}/zips/`, never the zip and never compressed data.
+  It is recreated empty at mount.
+  - It holds members of at most `max_zip_products` zips (default 3).
+    Extraction of another zip drops the least recently used zip: its stream stops and its members are removed.
+  - Its total size is at most `zip_cache_bytes` (default 8 GiB).
+    A member that an `open` requested can remove members of the least recently used zips to fit.
+    Background extraction removes nothing: it stops when the next member does not fit, and continues when space is free.
+    A requested member that cannot fit gives `EIO`, and the error log names the limit.
+  - A zip that has no lookup, `open`, or `read` for `zip_idle_seconds` (default 1800) is dropped.
+  - A member that an open file handle holds is never removed; it is removed at `release` when its zip was dropped.
+- **Failure.** When the central directory cannot be read, the lookup fails with `EIO`, and the error log names `assets/{key}/data.zip`.
+
+fsspec stays a dependency for the transport (§9.4) and for later archive formats; `ZipFileSystem` is not used, because it cannot stream several members in one request.
+
+Observed 2026-12-05 on one `S2A-MSI-L2A` product (903 442 735 bytes): 94 members, all deflated, all with a data descriptor; the largest JPEG 2000 member has 108 309 394 bytes and 108 325 924 compressed bytes, so deflate saves nothing.
+Each NBS request waits about 2 s for its first byte.
+
+| Measurement | Result |
+| -- | -- |
+| One range stream of 268 MB | First byte 2.0 s; 29.7 MB/s |
+| Four parallel range streams of 67 MB each | First bytes 2.1–3.7 s; 29.4 MB/s in total, so parallel streams add nothing |
+| Extraction prototype, `open` of the largest member (index 36 of 94) | Member complete, CRC-32 correct, after 4.7 s |
+| The same stream to the end of the data | 58 members, 526 MB in 15.7 s (33.4 MB/s), inflate CPU 0.3 s, no CRC-32 failure |
+| Random 64 KiB reads of the extracted member | tmpfs 0.022 ms; btrfs 0.013 ms in the page cache, 0.154 ms with its pages dropped; memory 0.011 ms |
+| Random access in a deflated member without extraction (`zipfile` over 8 MiB range blocks) | 16 bytes at 90 % of the largest member: 5 requests, 42 MB, 11 s; fsspec HTTP: 12 requests, 105 MB, 26 s |
+
+`zip_jump_bytes` is about the data that one stream delivers during the 2 s that a new request waits for its first byte.
+A disk cache keeps reads within 0.15 ms of memory and lets the kernel reclaim page cache under memory pressure.
+Stored members were not observed on NBS.
 
 ### 8.8 Not provided
 
@@ -1131,6 +1208,8 @@ Result sets report reasons in `status.json` (D11).
 | Block cache | `(url, block index)` | 64 KiB block | `block_cache_bytes` (128 MiB) LRU |
 | Size cache | `url` | Content length and range support | Long TTL |
 | Spool | `url` | Full object on disk | `spool_bytes` total, LRU, under `cache_dir` |
+| Zip member attributes | `(url, total size)` | Central directory of a zip (§8.7) | Catalog TTL |
+| Zip cache | `(url, total size, member index)` | Extracted, checked member on disk | `max_zip_products` (3) zips, `zip_cache_bytes` (8 GiB), `zip_idle_seconds` (1800), LRU by zip, under `cache_dir/zips` (§8.7) |
 | Kernel page cache | — | File contents | §11 |
 
 Each cache provides single-flight loading: concurrent misses for one key cause one fetch.
@@ -1184,6 +1263,7 @@ The backend logic will be replaced later; that replacement reopens the reuse que
   Every shared structure (caches, registries, handle table, clients) is thread-safe.
 - Single-flight loading (§13) prevents duplicate fetches.
 - Global queries use a bounded `ThreadPoolExecutor`.
+- Zip extraction uses one thread per zip with a running stream, at most `max_zip_products`; `read` callbacks wait on a per-member event (§8.7).
 - The transport limits connections per host.
 - `nothreads=True` is a debugging option only.
 
@@ -1285,6 +1365,7 @@ These parts are superseded:
 | CDSE login (D30) | Fake identity server and download host: source precedence (CLI over environment over `.env.local` over `.env`, per value); only one value → mount error naming it; `.env` never sourced, other names not exported; refresh before expiry, password grant after refresh expiry; `invalid_grant` disables the login without a retry; 401 on data → one new token and one retry; bearer only on the download origin, not on a redirect to another origin; sentinel username, password, and tokens never in captured logs, exceptions, served files, or cache keys | parallel |
 | CDSE product tree (D32) | Fake OData `Nodes` server: `Product/` listed and `Product.zip` not listed when the `Product` href has the accepted form; any other href form (other origin, `http`, no UUID, extra path) → no tree and `Product.zip` listed; one listing request per directory, none before lookup; entries with `ChildrenNumber` 0 are files with size `ContentLength`; node names outside the name pattern skipped and logged; names never decoded into a request path from the agent's input alone (lookup of an unlisted name → `ENOENT`); listing failure → `EIO` naming `assets/Product/data.zip`; file reads go to `…/$value` with ranges and the bearer token only on the download origin; listing requests carry no token | parallel |
 | NBS collection names (D33) | Fake NBS collections: unique valid titles become directory names; duplicate titles and titles outside the pattern keep the encoded ID and are logged; server requests use the ID; `collections=` accepts title and ID; path lookup by ID → `ENOENT` when a title is used | parallel |
+| NBS zip directories (D34) | Local fixture zips (deflated and stored members, names with `..`, empty and other components) behind a mock range server: listing the item directory sends no request; the first listing inside `product.zip/` reads the central directory once, later listings, lookups, and `stat` send none; invalid member paths not listed and logged; listing order equals zip order; `open` sends one stream request, the opened member is served only after its CRC-32 check, and the other members follow in the order of §8.7 without more requests; deflated and stored members byte-exact; CRC mismatch, size mismatch, output above the declared size, unknown method, and encrypted member → `EIO` for that member only; `open` within `zip_jump_bytes` waits, beyond it starts a new stream; stream failure restarts at the first incomplete member; a fourth zip drops the least recently used one; `zip_cache_bytes` reached → background stops, a requested member evicts, a member above the limit → `EIO`; idle expiry; a member held by a file handle survives eviction until `release`; another total size reloads the central directory; every request passes through the `fetch.py` mock; unreadable central directory → `EIO` naming `assets/{key}/data.zip` | parallel |
 | CDSE live | With `CDSE_USERNAME` and `CDSE_PASSWORD` from `.env`: login, one ranged read of an OData `$value` (206, matching `Content-Range`, JPEG 2000 signature); one `Product/` listing without token; marked `live` | single worker |
 | `StacFS` callbacks | Direct calls without a mount | parallel |
 | Mount | Real mount: `ls`, `cat`, `readlink`, `mkdir` of a query directory lists it with the typed alias, `echo … > filter.json` twice, Python write, rename refused, `find -L` over a result set; quoted query paths from bash and zsh | single worker |
@@ -1353,7 +1434,7 @@ Each increment lists its test, implementation sketch, and completion check.
 | -- | -- | -- | -- | -- |
 | P2.1 | `backends/` | Mock API and static fixture: root, collections, item by ID, first page | `Backend` protocol | Both backends pass the same contract tests |
 | P2.2 | `project.py` | Projection fixtures | Generic rule (§7) | Expected entries; hrefs redacted |
-| P2.3 | `assets.py` | Range, spool, size; product tree with a fake `Nodes` server | §8, §8.7 | Byte-exact against fixture; product-tree tests pass |
+| P2.3 | `assets.py` | Range, spool, size; product tree with a fake `Nodes` server; zip directories with stream extraction over fixture zips | §8, §8.7 | Byte-exact against fixture; product-tree tests pass |
 | P2.4 | `nodes.py` | `Location` → node with mock backends | Dispatch table | Children and bytes match fixtures |
 | P2.5 | `filesystem.py` read callbacks | Direct calls | resolve → node → dispatch | `ls`/`cat` semantics without mount |
 | P2.6 | `cli.py` mount | Real mount; check that kernel options reach libfuse | `ro=False`, `use_ino=True`, options, `--map`, provider flags | Planetary Computer: `ls /ms_planetary_computer`, `cat {coll}/{id}/properties/eo:cloud_cover`, rasterio window read on `{coll}/{id}/B04.tif` |
@@ -1383,4 +1464,3 @@ Each increment lists its test, implementation sketch, and completion check.
 | -- | -- | -- | -- |
 | Q4 | Can the URL policy check the connected address under fsspec, for each protocol? | P1.5 | Prototype (§9.4 check 2) |
 | Q7 | Default values (limits, TTLs, timeouts, block size). | P4.3 | Measurement |
-| Q14 | Should MET Norway NBS products (zip files) also be shown unpacked, as D32 does for Copernicus Data Space? The zip central directory can be read by range, but the members are deflate-compressed (§19.1), so a read inside a member decompresses it from the member start; random access to a large JPEG 2000 member costs up to its full size per uncached read. | P2.6 | User decision; then a probe of member sizes and read cost |

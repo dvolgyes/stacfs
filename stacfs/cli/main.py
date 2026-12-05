@@ -1,0 +1,139 @@
+"""The ``stacfs`` command (§3.1, §9.2, §10, D30, D35, D36)."""
+
+import os
+from collections.abc import Callable
+from contextlib import ExitStack
+from pathlib import Path
+from typing import Unpack
+
+import click
+from loguru import logger
+
+from stacfs.cli.build import build
+from stacfs.cli.launch import launch
+from stacfs.cli.logs import logs
+from stacfs.cli.options import Options
+from stacfs.cli.prepare import prepare
+from stacfs.disk.checked import checked
+from stacfs.disk.home import home
+from stacfs.disk.workdir import Workdir
+from stacfs.invalid import Invalid
+from stacfs.providers.builtins import BUILTINS
+
+LEVELS = ("TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL")
+
+
+def _providers[F: Callable[..., None]](command: F) -> F:
+    for flag, spec in reversed(tuple(BUILTINS.items())):
+        option = click.option(
+            f"--provider-{flag}/--no-provider-{flag}",
+            default=True,
+            help=f"Show the built-in provider {spec.name} (default: shown).",
+        )
+        command = option(command)
+    return command
+
+
+@click.command(
+    help="Mount STAC catalogs at MOUNTPOINT as a directory tree.",
+    context_settings={"help_option_names": ["-h", "--help"]},
+)
+@click.argument(
+    "mountpoint", type=click.Path(exists=True, file_okay=False, path_type=Path)
+)
+@click.option(
+    "-c",
+    "--config",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="YAML config file.",
+)
+@click.option(
+    "-m",
+    "--map",
+    "maps",
+    multiple=True,
+    metavar="NAME=TARGET",
+    help="Add a provider: a STAC API, catalog, or collection URL or file. Repeatable.",
+)
+@_providers
+@click.option("--cdse-user", metavar="USER", help="Copernicus Data Space username.")
+@click.option("--cdse-pass", metavar="PASS", help="Copernicus Data Space password.")
+@click.option(
+    "--cdse-zip/--no-cdse-zip",
+    default=False,
+    help=(
+        "Show the product zips that the Copernicus Data Space assembles"
+        " per request (default: hidden)."
+    ),
+)
+@click.option(
+    "-C",
+    "--cache-dir",
+    type=click.Path(file_okay=False, path_type=Path),
+    help="Disk cache directory  [default: $XDG_CACHE_HOME/stacfs]",
+)
+@click.option(
+    "-f/-b",
+    "--foreground/--background",
+    default=True,
+    help="Stay in the foreground (default) or detach.",
+)
+@click.option("-d", "--debug-fuse", is_flag=True, help="Print each FUSE request.")
+@click.option(
+    "-l", "--logfile", type=click.Path(dir_okay=False, path_type=Path), help="Log file."
+)
+@click.option(
+    "-L",
+    "--loglevel",
+    type=click.Choice(LEVELS, case_sensitive=False),
+    default="INFO",
+    show_default=True,
+    help="Lowest level logged.",
+)
+@click.pass_context
+def main(ctx: click.Context, *, mountpoint: Path, **options: Unpack[Options]) -> None:
+    """Mount STAC catalogs at MOUNTPOINT as a directory tree.
+
+    Args:
+        ctx: The click context; it holds the ``--provider-{flag}`` values.
+        mountpoint: An existing directory.
+        **options: The named options.
+
+    Raises:
+        click.ClickException: When a check refuses the mount.
+    """
+    logs(options["logfile"], options["loglevel"])
+    disabled = frozenset(
+        flag
+        for flag in BUILTINS
+        if not ctx.params[f"provider_{flag.replace('-', '_')}"]
+    )
+    plan = prepare(
+        config=options["config"],
+        maps=options["maps"],
+        disabled=disabled,
+        login=(options["cdse_user"], options["cdse_pass"]),
+        zips=options["cdse_zip"],
+        env=os.environ,
+        cwd=Path.cwd(),
+    )
+    if isinstance(plan, Invalid):
+        raise click.ClickException(plan.reason)
+    root = options["cache_dir"] or home(os.environ, Path.home())
+    refused = checked(root, mountpoint)
+    if refused is not None:
+        raise click.ClickException(refused.reason)
+    with ExitStack() as stack:
+        work = Workdir(root)
+        stack.callback(work.close)
+        for gone in work.sweep():
+            logger.info("removed the cache of an ended mount: {}", gone)
+        ops = build(plan, work.path / "spool", stack)
+        names = ", ".join(spec.name for spec in plan.specs)
+        logger.info("mounting {} at {}", names, mountpoint)
+        launch(
+            ops,
+            mountpoint,
+            foreground=options["foreground"],
+            debug=options["debug_fuse"],
+        )

@@ -1,0 +1,418 @@
+"""The command line: checks, credentials, meta files, assembly, and launch (§3.1, §9.2, §10, D30, D36)."""
+
+import json
+import os
+import sys
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack
+from errno import EIO
+from functools import partial
+from pathlib import Path
+
+import httpx2
+import pytest
+from click.testing import CliRunner
+from loguru import logger
+
+from stacfs.auth.account import Account
+from stacfs.auth.cdse import Cdse
+from stacfs.auth.header import Header
+from stacfs.auth.sas import Sas
+from stacfs.auth.sources import PASSWORD, USER
+from stacfs.cli import launch as launching
+from stacfs.cli import main as entry
+from stacfs.cli.credentials import BLOBS, DOWNLOAD, credentials
+from stacfs.cli.envfile import envfile
+from stacfs.cli.listing import listing
+from stacfs.cli.meta import meta
+from stacfs.cli.plan import Plan
+from stacfs.cli.prepare import prepare
+from stacfs.cli.sources import sources
+from stacfs.config.entry import Entry
+from stacfs.config.limits import Limits
+from stacfs.config.model import Config
+from stacfs.config.net import Net
+from stacfs.config.pc import Pc
+from stacfs.errorlog import ErrorLog
+from stacfs.errors import StacError
+from stacfs.fs.stacfs import Stacfs
+from stacfs.invalid import Invalid
+from stacfs.net.fetcher import Fetcher
+from stacfs.nodes.source import Source
+from stacfs.providers.builtins import BUILTINS
+from stacfs.providers.spec import Spec
+from tests.nodes_test import Backend
+
+ALL = (
+    "copernicus_dataspace",
+    "earth_search",
+    "met_nbs",
+    "ms_planetary_computer",
+    "nasa_maap",
+)
+SECRET = "s3cr3t-value"  # pragma: allowlist secret
+
+
+@pytest.fixture
+def lines() -> Iterator[list[str]]:
+    found: list[str] = []
+    sink = logger.add(lambda m: found.append(str(m)), level="DEBUG")
+    yield found
+    logger.remove(sink)
+
+
+@pytest.fixture(autouse=True)
+def restore_logger() -> Iterator[None]:
+    yield
+    logger.remove()
+    logger.add(sys.stderr)
+
+
+def plan_of(
+    cwd: Path,
+    *,
+    config: Path | None = None,
+    maps: tuple[str, ...] = (),
+    disabled: frozenset[str] = frozenset(),
+    login: tuple[str | None, str | None] = (None, None),
+    zips: bool = False,
+    env: dict[str, str] | None = None,
+) -> Plan | Invalid:
+    return prepare(
+        config=config,
+        maps=maps,
+        disabled=disabled,
+        login=login,
+        zips=zips,
+        env=env or {},
+        cwd=cwd,
+    )
+
+
+def test_envfile_reads_only_the_login_names_literally(
+    tmp_path: Path, lines: list[str]
+) -> None:
+    path = tmp_path / ".env"
+    assert envfile(path) == {}
+    path.write_text(f"{USER}=me\n{PASSWORD}=${{HOME}}x\nOTHER=1\n")
+    path.chmod(0o600)
+    assert envfile(path) == {USER: "me", PASSWORD: "${HOME}x"}
+    assert not lines
+    path.chmod(0o640)
+    envfile(path)
+    assert any("can be read by other users" in line for line in lines)
+    assert not any("${HOME}x" in line for line in lines)
+
+
+def test_prepare_defaults(tmp_path: Path) -> None:
+    plan = plan_of(tmp_path)
+    assert isinstance(plan, Plan)
+    assert tuple(s.name for s in plan.specs) == ALL
+    assert plan.config == Config()
+    assert plan.account is None
+    assert not plan.zips
+
+
+def test_prepare_maps_and_config_providers(tmp_path: Path) -> None:
+    config = tmp_path / "c.yaml"
+    config.write_text("providers:\n  - {name: own, target: cat.json}\n")
+    plan = plan_of(
+        tmp_path,
+        config=config,
+        maps=("usgs=https://stac.example/api",),
+        disabled=frozenset(BUILTINS),
+        zips=True,
+    )
+    assert isinstance(plan, Plan)
+    assert plan.specs == (
+        Spec("own", tmp_path / "cat.json"),
+        Spec("usgs", "https://stac.example/api"),
+    )
+    assert plan.zips
+
+
+@pytest.mark.parametrize(
+    ("make", "reason"),
+    [
+        (partial(plan_of, maps=("nope",)), "--map nope: expected NAME=TARGET"),
+        (
+            partial(plan_of, maps=("a=ftp://x/c.json",)),
+            "provider a: unsupported scheme ftp",
+        ),
+        (
+            partial(plan_of, maps=("earth_search=https://x/",)),
+            "two providers are named earth_search",
+        ),
+        (partial(plan_of, disabled=frozenset({"x"})), "unknown built-in provider x"),
+        (
+            partial(plan_of, login=("me", None)),
+            f"CDSE password missing: give --cdse-pass or {PASSWORD}",
+        ),
+    ],
+)
+def test_prepare_refusals(
+    tmp_path: Path, make: Callable[[Path], Plan | Invalid], reason: str
+) -> None:
+    found = make(tmp_path)
+    assert isinstance(found, Invalid)
+    assert found.reason == reason
+
+
+def test_prepare_refuses_a_bad_config(tmp_path: Path) -> None:
+    config = tmp_path / "c.yaml"
+    config.write_text("nope: 1\n")
+    found = plan_of(tmp_path, config=config)
+    assert isinstance(found, Invalid)
+    assert found.reason.startswith(f"{config}: ")
+
+
+def test_login_precedence(tmp_path: Path) -> None:
+    (tmp_path / ".env").write_text(f"{USER}=file\n{PASSWORD}=file\n")
+    (tmp_path / ".env.local").write_text(f"{USER}=local\n")
+    env = {PASSWORD: "env"}  # pragma: allowlist secret
+    plan = plan_of(tmp_path, env=env)
+    assert isinstance(plan, Plan)
+    assert plan.account == Account("local", "env")
+    plan = plan_of(tmp_path, env=env, login=("cli", None))
+    assert isinstance(plan, Plan)
+    assert plan.account == Account("cli", "env")
+
+
+def test_login_is_ignored_without_its_provider(tmp_path: Path) -> None:
+    plan = plan_of(tmp_path, login=("me", None), disabled=frozenset({"cdse"}))
+    assert isinstance(plan, Plan)
+    assert plan.account is None
+
+
+def offline() -> httpx2.Client:
+    return httpx2.Client(transport=httpx2.MockTransport(lambda _: httpx2.Response(500)))
+
+
+def test_builtin_credentials_follow_the_enabled_providers() -> None:
+    client = offline()
+    cdse = Cdse(client, None)
+    every = tuple(BUILTINS.values())
+    found = credentials((), every, client, cdse, margin=60)
+    assert [c.match for c in found] == [BLOBS, DOWNLOAD]
+    assert isinstance(found[0].auth, Sas)
+    assert found[1].auth is cdse
+    assert not credentials((), (BUILTINS["maap"],), client, cdse, margin=60)
+
+
+def test_config_credentials_come_first_and_replace_builtins() -> None:
+    client = offline()
+    header = Header("X-Key", SECRET)
+    entries = (
+        Entry("https://own.example/", header, insecure=True),
+        Entry(BLOBS, Pc(key=SECRET)),
+    )
+    found = credentials(
+        entries, tuple(BUILTINS.values()), client, Cdse(client, None), margin=60
+    )
+    assert [(c.match, c.insecure) for c in found] == [
+        ("https://own.example/", True),
+        (BLOBS, False),
+        (DOWNLOAD, False),
+    ]
+    assert found[0].auth is header
+    assert isinstance(found[1].auth, Sas)
+
+
+def test_sources_read_cdse_data_through_https_alternates() -> None:
+    fetcher = Fetcher(offline(), (), Net())
+    specs = (BUILTINS["cdse"], BUILTINS["mpc"], Spec("own", "https://x.example/c.json"))
+    found = sources(specs, fetcher, Limits(), ErrorLog())
+    assert {n: s.alternate for n, s in found.items()} == {
+        "copernicus_dataspace": "https",
+        "ms_planetary_computer": None,
+        "own": None,
+    }
+
+
+def test_providers_json_shows_status() -> None:
+    class Broken(Backend):
+        def root(self) -> dict[str, object]:
+            raise StacError(EIO, "https://x.example/: HTTP 502")
+
+    class Silent(Backend):
+        def root(self) -> dict[str, object]:
+            raise StacError(EIO, "")
+
+    found = {
+        "a": Source(Spec("a", "https://u:p@a.example/?k=v", api=True), Backend()),
+        "b": Source(Spec("b", Path("/data/c.json")), Broken()),
+        "c": Source(Spec("c", "https://c.example/"), Silent()),
+    }
+    assert json.loads(listing(found)) == [
+        {
+            "name": "a",
+            "target": "https://a.example/?k=REDACTED",
+            "kind": "api",
+            "status": "ok",
+        },
+        {
+            "name": "b",
+            "target": "/data/c.json",
+            "kind": "detected on first access",
+            "status": "https://x.example/: HTTP 502",
+        },
+        {
+            "name": "c",
+            "target": "https://c.example/",
+            "kind": "detected on first access",
+            "status": os.strerror(EIO),
+        },
+    ]
+
+
+def test_meta_files() -> None:
+    log = ErrorLog()
+    config = Config(credentials=(Entry("https://own.example/", Header("X", SECRET)),))
+    files = meta(config, {}, log, zips=True)
+    assert list(files) == ["config.json", "providers.json", "help.md", "errors.log"]
+    settings = files["config.json"]()
+    assert json.loads(settings)["cdse_zip"] is True
+    assert SECRET.encode() not in settings
+    assert json.loads(files["providers.json"]()) == []
+    assert files["help.md"]().startswith(b"# stacfs\n")
+    assert files["errors.log"]() == b""
+    log.add("/x", "boom")
+    assert files["errors.log"]().endswith(b"\t/x\tboom\n")
+
+
+class Launched:
+    calls: list[tuple[Stacfs, Path, bool, bool]]
+
+    def __init__(self) -> None:
+        self.calls = []
+
+    def __call__(
+        self, ops: Stacfs, mountpoint: Path, *, foreground: bool, debug: bool
+    ) -> None:
+        self.calls.append((ops, mountpoint, foreground, debug))
+
+
+def blob(ops: Stacfs, path: str) -> bytes:
+    fh = ops.open(path, os.O_RDONLY)
+    data = ops.read(path, 1 << 20, 0, fh)
+    ops.release(path, fh)
+    return data
+
+
+@pytest.fixture
+def launched(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Launched:
+    found = Launched()
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    monkeypatch.setattr(entry, "launch", found)
+    monkeypatch.delenv(USER, raising=False)
+    monkeypatch.delenv(PASSWORD, raising=False)
+    return found
+
+
+def run(tmp_path: Path, *args: str) -> tuple[int, str]:
+    point = tmp_path / "mnt"
+    point.mkdir(exist_ok=True)
+    result = CliRunner().invoke(
+        entry.main, [str(point), "-C", str(tmp_path / "cache"), *args]
+    )
+    return result.exit_code, result.output
+
+
+def test_main_mounts_with_defaults(tmp_path: Path, launched: Launched) -> None:
+    code, output = run(tmp_path)
+    assert code == 0, output
+    [(ops, point, foreground, debug)] = launched.calls
+    assert (point, foreground, debug) == (tmp_path / "mnt", True, False)
+    assert [e[0] for e in ops.readdir_with_offset("/", 0, 0)][2:] == [".stac", *ALL]
+    assert json.loads(blob(ops, "/.stac/config.json"))["cdse_zip"] is False
+    assert not any((tmp_path / "cache" / "mounts").iterdir())
+
+
+def test_main_flags(tmp_path: Path, launched: Launched) -> None:
+    code, output = run(
+        tmp_path,
+        "--no-provider-mpc",
+        "--no-provider-nbs",
+        "--cdse-zip",
+        "-m",
+        "own=https://own.example/",
+        "-b",
+        "-d",
+    )
+    assert code == 0, output
+    [(ops, _, foreground, debug)] = launched.calls
+    assert (foreground, debug) == (False, True)
+    names = [e[0] for e in ops.readdir_with_offset("/", 0, 0)][2:]
+    assert names == [
+        ".stac",
+        "copernicus_dataspace",
+        "earth_search",
+        "nasa_maap",
+        "own",
+    ]
+    assert json.loads(blob(ops, "/.stac/config.json"))["cdse_zip"] is True
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (("-m", "nope"), "--map nope: expected NAME=TARGET"),
+        (("--cdse-user", "me"), "CDSE password missing"),
+    ],
+)
+def test_main_refusals(
+    tmp_path: Path, launched: Launched, args: tuple[str, ...], message: str
+) -> None:
+    code, output = run(tmp_path, *args)
+    assert code == 1
+    assert message in output
+    assert not launched.calls
+
+
+def test_main_refuses_a_cache_inside_the_mount(
+    tmp_path: Path, launched: Launched
+) -> None:
+    code, output = run(tmp_path, "-C", str(tmp_path / "mnt" / "c"))
+    assert code == 1
+    assert "inside the mount point" in output
+    assert not launched.calls
+
+
+def test_destroy_closes_the_mount(tmp_path: Path) -> None:
+    plan = plan_of(tmp_path, disabled=frozenset(BUILTINS))
+    assert isinstance(plan, Plan)
+    closed: list[str] = []
+    with ExitStack() as stack:
+        stack.callback(closed.append, "closed")
+        ops = entry.build(plan, tmp_path, stack)
+        ops.destroy("/")
+        assert closed == ["closed"]
+    assert closed == ["closed"]
+
+
+def test_launch_passes_the_kernel_options(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen: list[tuple[tuple[object, ...], dict[str, object]]] = []
+    monkeypatch.setattr(launching, "FUSE", lambda *a, **kw: seen.append((a, kw)))
+    plan = plan_of(tmp_path, disabled=frozenset(BUILTINS))
+    assert isinstance(plan, Plan)
+    with ExitStack() as stack:
+        ops = entry.build(plan, tmp_path, stack)
+        launching.launch(ops, tmp_path, foreground=True, debug=False)
+    [(args, kw)] = seen
+    assert args == (ops, str(tmp_path))
+    assert "ro" not in kw
+    assert kw == {
+        "foreground": True,
+        "debug": False,
+        "fsname": "stacfs",
+        "subtype": "stacfs",
+        "use_ino": True,
+        "auto_cache": True,
+        "entry_timeout": 10,
+        "attr_timeout": 10,
+        "negative_timeout": 1,
+    }

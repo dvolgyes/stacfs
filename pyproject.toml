@@ -16,6 +16,9 @@ dependencies = [
   "ruamel-yaml>=0.19.1",
 ]
 
+[project.scripts]
+stacfs = "stacfs.cli.main:main"
+
 [dependency-groups]
 dev = [
   "coverage>=7.14.3",

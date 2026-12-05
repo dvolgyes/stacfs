@@ -1,0 +1,53 @@
+"""The run-time providers of a mount, each behind the object cache (§3.1, §13)."""
+
+from functools import partial
+
+from stacfs.backends.api import Api
+from stacfs.backends.cached import Cached
+from stacfs.backends.detect import Detected
+from stacfs.backends.protocol import Backend
+from stacfs.backends.static import Static
+from stacfs.config.limits import Limits
+from stacfs.errorlog import ErrorLog
+from stacfs.net.fetcher import Fetcher
+from stacfs.nodes.source import Source
+from stacfs.providers.builtins import BUILTINS
+from stacfs.providers.spec import Spec
+
+
+def sources(
+    specs: tuple[Spec, ...], fetcher: Fetcher, limits: Limits, log: ErrorLog
+) -> dict[str, Source]:
+    """Return the providers by directory name.
+
+    A built-in provider is an API; a mapped provider is detected on first
+    access. The Copernicus Data Space reads data through its HTTPS alternate
+    hrefs, so that a read without a login fails with ``EACCES`` (§9.2).
+
+    Args:
+        specs: The enabled providers.
+        fetcher: Sends every request.
+        limits: Cache lifetimes and scan limits.
+        log: The error log of the mount.
+
+    Returns:
+        Directory name to provider.
+    """
+    return {
+        spec.name: Source(
+            spec,
+            Cached(_backend(spec, fetcher, limits, log), limits.lifetimes),
+            "https" if spec == BUILTINS["cdse"] else None,
+        )
+        for spec in specs
+    }
+
+
+def _backend(spec: Spec, fetcher: Fetcher, limits: Limits, log: ErrorLog) -> Backend:
+    note = partial(log.add, f"/{spec.name}")
+    ttl = limits.lifetimes.meta
+    api = partial(Api, fetcher, ttl=ttl, log=note)
+    if spec.api and isinstance(spec.target, str):
+        return api(spec.target)
+    static = partial(Static, fetcher, ttl=ttl, scan=limits.search.scan, log=note)
+    return Detected(spec.target, api, static, ttl=ttl)

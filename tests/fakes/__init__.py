@@ -26,6 +26,7 @@ from stacfs.paths.parse import parse
 from stacfs.providers.spec import Spec
 from stacfs.query.model import Query
 from stacfs.results.registry import Results
+from stacfs.search.queries import Queries
 
 TIF = "https://data.example/x/B04.tif"
 ZIP = (
@@ -127,13 +128,16 @@ def make(tmp_path: Path, *, zips: bool = False) -> Mount:
     )
     sources = {
         "cdse": Source(
-            Spec("copernicus_dataspace", "https://x/", api=True), Backend(), "https"
+            Spec("copernicus_dataspace", "https://x/", api=True),
+            Backend(),
+            "https",
+            zips=zips,
         ),
         "nbs": Source(Spec("nbs", "https://y/", titles=True), Backend()),
     }
     meta = {"help.md": lambda: b"help\n"}
     results = Results(Search(), ttl=60.0)
-    return Mount(sources, Names(), reader, meta, ErrorLog(), results, zips)
+    return Mount(sources, Names(), reader, meta, ErrorLog(), results, Queries(most=3))
 
 
 def using(mount: Mount, backend: Backend) -> Mount:

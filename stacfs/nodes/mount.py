@@ -8,6 +8,7 @@ from stacfs.errorlog import ErrorLog
 from stacfs.names.registry import Names
 from stacfs.nodes.source import Source
 from stacfs.results.registry import Results
+from stacfs.search.queries import Queries
 
 
 @dataclass(frozen=True)
@@ -20,7 +21,7 @@ class Mount:
     :ivar meta: File name in ``/.stac`` to its content producer.
     :ivar log: The error log of the mount (D12).
     :ivar results: The result sets of queries and collection listings (§5).
-    :ivar zips: Whether on-demand zips are shown (``--cdse-zip``, D36).
+    :ivar queries: The registered written-form query directories (§6.3).
     """
 
     sources: Mapping[str, Source]
@@ -29,4 +30,4 @@ class Mount:
     meta: Mapping[str, Callable[[], bytes]]
     log: ErrorLog
     results: Results
-    zips: bool = False
+    queries: Queries

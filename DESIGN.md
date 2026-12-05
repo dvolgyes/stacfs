@@ -600,9 +600,9 @@ Rules:
   It is the bridge from the path form to the written form.
 
 **Listing.**
-A query directory is resolvable without being listed.
-`mkdir` on a query segment registers it: its parent then lists it, with the exact name used, until `rmdir` or unmount.
-Registrations are kept in memory, at most `max_query_dirs` (default 1000) per mount; `mkdir` above the limit fails with `ENOSPC`.
+A path-form query directory is resolvable without being listed.
+`mkdir` of a path-form segment fails with `EEXIST`: the kernel looks the name up first, finds an existing directory, and never calls the `mkdir` callback (observed 2026-12-05).
+Only written-form directories (§6.3) can therefore be registered and listed.
 
 **Shell quoting.**
 Query paths must be quoted in shells.
@@ -623,29 +623,40 @@ ls '/mnt/stac/?q=bbox=13.2,52.4,13.6,52.6/ms_planetary_computer/'
 
 A query directory whose segment has a name and no `EXPR` (`?q=NAME` or `?search=NAME`) holds a writable `filter.json`.
 It replaces `search/{name}/query.json` of the previous revision.
-`search.py` keeps a registry of `(container path, segment) → written bytes`; the result set comes from §5.
+`stacfs/search/queries.py` keeps a registry of `path segments → committed bytes`; the result set comes from §5.
+Registrations are kept in memory, at most `max_query_dirs` (default 1000) per mount.
+A registered directory is listed by its parent, after the other entries, with the exact segment that `mkdir` used, until `rmdir` or unmount.
 
 | Operation | Behavior |
 | -- | -- |
-| `mkdir {container}/?q=NAME` | Creates an empty entry and lists it. |
-| `create`, `open(O_WRONLY\|O_TRUNC)`, `truncate(0)` on `filter.json` | Allowed in a written-form directory. Allocates a write buffer on the handle. |
-| `write` | Writes into the handle's buffer at the given offset. |
-| `flush` | Best effort: if the buffer is not valid JSON, returns `EINVAL`. |
-| `release` | Commits the buffer: parses the STAC item-search body into a `Query`, stores the bytes. Errors go to `status.json`. |
+| `mkdir {container}/?q=NAME` | Registers the directory. The container must accept query directories (§10), else `EROFS`; an existing name gives `EEXIST`; above `max_query_dirs`, `ENOSPC`. |
+| `create`, `open` for writing | Allocates a draft on the handle: empty for `create` and `O_TRUNC`, else the committed bytes. |
+| `write` | Writes into the draft at the given offset; above 1 MiB, `EFBIG`. |
+| `truncate` | mfusepy passes only the path, also for `ftruncate` and for the `O_TRUNC` of `open`: cuts the committed bytes and every open draft of the file. |
+| `flush` | Runs inside `close`: commits a changed draft, then returns `EINVAL` if it is not JSON. The next reader sees the commit. |
+| `release` | Commits a changed draft that no `flush` saw. A draft without a `write` (`touch`) commits nothing. |
 | `read filter.json` | Returns the bytes last committed. |
-| `unlink filter.json` | Clears the entry; the result-set files and children disappear. |
-| `rmdir {container}/?q=NAME` | Removes the entry, with or without a committed filter. |
+| `unlink filter.json` | Clears the committed bytes; the directory is pending again. Without committed bytes, `ENOENT`. |
+| `rmdir {container}/?q=NAME` | Removes the registration and every registration below it. A path-form or other directory gives `EROFS`; an unregistered name, `ENOENT`. |
 | `utimens filter.json` | Accepted, no effect (`touch` works). |
 | Any other create, `rename`, `link`, `symlink` | `EROFS`. |
 
-Until a filter is committed, the directory contains only `status.json` (state `pending`).
+A committed body is parsed at each resolution as a STAC item-search body into a `Query`.
+
+| State | Directory | Entries |
+| -- | -- | -- |
+| Pending: nothing committed | `0o555` | `status.json` (state `pending`) |
+| Invalid: committed bytes that are not a valid body | `0o555` | `filter.json`, `status.json` (state `error`; `error.message` gives the reason; `provider` and `status` are `null`) |
+| Ready | `0o755` | The result-set files (§5), the items, `@page`, and the committed `filter.json` (`0o644`) |
+
+A pending or invalid directory refuses `mkdir` inside it with `EROFS`; its `filter.json` can still be created, because the mount does not use `default_permissions`.
 A name-only segment without a registry entry resolves to `ENOENT`.
 The effective filter of a written-form directory is the written body AND all enclosing query segments (§6.5).
 
 Supported write commands: `cat > filter.json`, `echo '…' > filter.json`, `tee filter.json`, Python `open(…, "w")`.
 Editors that save through a temporary file and `rename` are not supported; `help.md` says so.
 
-Many shells ignore errors from `close()`.
+Many shells ignore errors from `close()`; Python reports the `EINVAL` (observed 2026-12-05).
 `status.json` is therefore the authoritative place for validation and execution errors.
 
 The body uses STAC item-search syntax (`bbox`, `datetime` with `/`, `intersects`, `collections`, `ids`, `filter`, `filter-lang`, `query`, `sortby`, `limit`, `fields`).
@@ -1179,7 +1190,7 @@ The mount uses `ro=False` (D3).
 
 | Callback | Behavior |
 | -- | -- |
-| `getattr` | Directories `S_IFDIR\|0o555`; files `S_IFREG\|0o444`; `filter.json` in a written-form query directory `S_IFREG\|0o644`; directories that can contain query directories (root, providers, collections, query directories, views) `0o755`; symlinks `S_IFLNK\|0o777`. `st_ino` from §11. |
+| `getattr` | Directories `S_IFDIR\|0o555`; files `S_IFREG\|0o444`; `filter.json` in a ready written-form query directory `S_IFREG\|0o644`; directories that can contain query directories (root, providers, collections, path-form and ready written-form query directories, views) `0o755`; symlinks `S_IFLNK\|0o777`. `st_ino` and `st_mtime` from §11. |
 | `readdir_with_offset` | Used for every directory. Entries carry monotonic offsets; result-set listings stream as pages arrive. |
 | `access` | `0` for `F_OK`/`R_OK` on existing paths; `W_OK` only on the writable surface; else `EACCES`. |
 | `open`, `read`, `release` | Handle registry. Data handles own an asset reader (§8); write handles own a buffer (§6.3). |
@@ -1204,6 +1215,9 @@ After `open`, callbacks use `fh` and do not resolve the path again.
   `auto_cache` keeps the page cache across opens while `st_mtime` and `st_size` are unchanged.
 - `st_mtime` of a file is the time its content was produced: object fetch or result-set execution.
 - Consequence: a changed `status.json` can appear stale for up to `attr_timeout` seconds.
+- Below a written-form query directory, `st_mtime` is the latest registration or commit stamp of the directories on the path, if it is later.
+  The stamps increase strictly, also within one clock tick.
+  Without them, a rewrite to a body with a result of the same size (`limit` 3 to 4) kept the old `status.json` in the page cache with no time bound (observed 2026-12-05).
 - The option values are starting points; §19 calibrates them.
   P2.6 verifies that mfusepy passes them to libfuse.
 
@@ -1218,6 +1232,8 @@ After `open`, callbacks use `fh` and do not resolve the path again.
 | `read` on a directory | `EISDIR` |
 | Mutation outside the query surface (§10) | `EROFS` |
 | Invalid JSON in `filter.json` at `flush` | `EINVAL` |
+| `filter.json` larger than 1 MiB | `EFBIG` |
+| `mkdir` of an existing name, including any path-form query directory | `EEXIST` |
 | `mkdir` of a query directory above `max_query_dirs` | `ENOSPC` |
 | Backend 401/403, URL refused by policy, or a non-data response (D22: login page, bot challenge) | `EACCES` |
 | Backend 404 | `ENOENT` |

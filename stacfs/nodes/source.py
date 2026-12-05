@@ -14,8 +14,10 @@ class Source:
     :ivar backend: The backend, behind the object cache.
     :ivar alternate: The alternate href key to read data from, such as
         ``https`` for the Copernicus Data Space with a login (§9.2).
+    :ivar zips: Whether on-demand zips are shown (``--cdse-zip``, D36).
     """
 
     spec: Spec
     backend: Backend
     alternate: str | None = None
+    zips: bool = False

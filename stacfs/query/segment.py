@@ -32,6 +32,14 @@ class Segment:
         return text.startswith(PREFIXES)
 
     @classmethod
+    def written(cls, text: str) -> bool:
+        """Return whether a path segment is a written-form query segment."""
+        if not cls.match(text):
+            return False
+        segment = cls.parse(text)
+        return isinstance(segment, Segment) and segment.query is None
+
+    @classmethod
     def parse(cls, text: str) -> Self | Invalid:
         """Parse a query segment.
 

@@ -221,11 +221,11 @@ def test_config_credentials_come_first_and_replace_builtins() -> None:
 def test_sources_read_cdse_data_through_https_alternates() -> None:
     fetcher = Fetcher(offline(), (), Net())
     specs = (BUILTINS["cdse"], BUILTINS["mpc"], Spec("own", "https://x.example/c.json"))
-    found = sources(specs, fetcher, Limits(), ErrorLog())
-    assert {n: s.alternate for n, s in found.items()} == {
-        "copernicus_dataspace": "https",
-        "ms_planetary_computer": None,
-        "own": None,
+    found = sources(specs, fetcher, Limits(), ErrorLog(), zips=True)
+    assert {n: (s.alternate, s.zips) for n, s in found.items()} == {
+        "copernicus_dataspace": ("https", True),
+        "ms_planetary_computer": (None, False),
+        "own": (None, False),
     }
 
 

@@ -10,6 +10,7 @@ from stacfs.nodes.mount import Mount
 from stacfs.nodes.node import Node
 from stacfs.nodes.resultfile import resultfile
 from stacfs.nodes.scoped import scoped
+from stacfs.nodes.written import written
 from stacfs.paths.location import Location
 from stacfs.paths.reserved import RESULT_FILES
 from stacfs.query.model import Query
@@ -26,7 +27,12 @@ def filtered(mount: Mount, location: Location) -> Node:
     Returns:
         The node; a name that does not exist raises ``ENOENT``, and the
         result files and listings raise the failure of their result set.
+        Written-form segments take their committed filters (§6.3).
     """
+    filled = written(mount, location)
+    if not isinstance(filled, Location):
+        return filled
+    location = filled
     query = effective(location.chain)
     if len(location.parts) > 1:
         return scoped(mount, location, query)

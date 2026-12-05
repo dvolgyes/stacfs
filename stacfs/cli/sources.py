@@ -16,7 +16,12 @@ from stacfs.providers.spec import Spec
 
 
 def sources(
-    specs: tuple[Spec, ...], fetcher: Fetcher, limits: Limits, log: ErrorLog
+    specs: tuple[Spec, ...],
+    fetcher: Fetcher,
+    limits: Limits,
+    log: ErrorLog,
+    *,
+    zips: bool,
 ) -> dict[str, Source]:
     """Return the providers by directory name.
 
@@ -29,15 +34,18 @@ def sources(
         fetcher: Sends every request.
         limits: Cache lifetimes and scan limits.
         log: The error log of the mount.
+        zips: Whether the Copernicus Data Space shows on-demand zips.
 
     Returns:
         Directory name to provider.
     """
+    cdse = BUILTINS["cdse"]
     return {
         spec.name: Source(
             spec,
             Cached(_backend(spec, fetcher, limits, log), limits.lifetimes),
-            "https" if spec == BUILTINS["cdse"] else None,
+            "https" if spec == cdse else None,
+            zips=zips and spec == cdse,
         )
         for spec in specs
     }

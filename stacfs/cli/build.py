@@ -27,6 +27,7 @@ from stacfs.net.transport import Guarded
 from stacfs.nodes.mount import Mount
 from stacfs.providers.builtins import BUILTINS
 from stacfs.results.registry import Results
+from stacfs.search.queries import Queries
 
 
 def build(plan: Plan, spool: Path, stack: ExitStack) -> Stacfs:
@@ -59,7 +60,7 @@ def build(plan: Plan, spool: Path, stack: ExitStack) -> Stacfs:
     )
     fetcher = Fetcher(client, found, config.net)
     log = ErrorLog()
-    providers = sources(plan.specs, fetcher, config.limits, log)
+    providers = sources(plan.specs, fetcher, config.limits, log, zips=plan.zips)
     cache = config.limits.cache
     reader = Reader(
         fetcher,
@@ -75,7 +76,7 @@ def build(plan: Plan, spool: Path, stack: ExitStack) -> Stacfs:
         meta(config, providers, log, zips=plan.zips),
         log,
         results,
-        plan.zips,
+        Queries(most=config.limits.search.dirs),
     )
     if plan.account and BUILTINS["cdse"] in plan.specs:
         _login(cdse)

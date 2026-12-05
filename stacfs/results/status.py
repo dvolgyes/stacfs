@@ -38,6 +38,8 @@ def status(outcome: Outcome) -> bytes:
 
 
 def _error(outcome: Outcome) -> dict[str, object] | None:
+    if outcome.problem is not None:
+        return {"provider": None, "message": outcome.problem, "status": None}
     for name, progress in outcome.parts:
         if progress.failure is not None:
             failure = progress.failure

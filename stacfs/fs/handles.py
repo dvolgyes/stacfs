@@ -41,7 +41,12 @@ class Handles[T]:
             if fh in self._open:
                 self._open[fh] = state
 
-    def drop(self, fh: int) -> None:
-        """Close ``fh``; closing a handle that is not open does nothing."""
+    def states(self) -> list[T]:
+        """Return the states of all open handles."""
         with self._lock:
-            self._open.pop(fh, None)
+            return list(self._open.values())
+
+    def drop(self, fh: int) -> T | None:
+        """Close ``fh`` and return its state; ``None`` when it is not open."""
+        with self._lock:
+            return self._open.pop(fh, None)

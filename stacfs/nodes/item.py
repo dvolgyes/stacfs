@@ -43,7 +43,7 @@ def item(
     Raises:
         StacError: ``ENOENT`` for a name that does not exist.
     """
-    table = tabulate(doc.get("assets"), source.spec.rules, where, zips=mount.zips)
+    table = tabulate(doc.get("assets"), source.spec.rules, where, zips=source.zips)
     meta = files(doc, LEVEL, mount.names, taken=frozenset(table.files))
     if not rest:
         path = "/".join((*where, mount.names.name(str(doc.get("id", "")))))

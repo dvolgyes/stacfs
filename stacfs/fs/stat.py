@@ -24,8 +24,8 @@ def stat(node: Node, ino: int, owner: tuple[int, int], mtime: int) -> dict[str, 
     match node:
         case Folder(writable=writable):
             mode, size, links = S_IFDIR | (0o755 if writable else 0o555), 0, 2
-        case Blob(data=data):
-            mode, size, links = S_IFREG | 0o444, len(data), 1
+        case Blob(data=data, writable=writable):
+            mode, size, links = S_IFREG | (0o644 if writable else 0o444), len(data), 1
         case Payload(size=found):
             mode, size, links = S_IFREG | 0o444, found, 1
         case Link(target=target):

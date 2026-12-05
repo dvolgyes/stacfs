@@ -1,18 +1,20 @@
-"""The read callbacks of the mount (§10, §11, §12)."""
+"""The callbacks of the mount (§10, §11, §12)."""
 
 import os
 from collections.abc import Callable
-from errno import EACCES, EBADF, EINVAL, EISDIR, ENOTDIR, EROFS
+from errno import EACCES, EBADF, EINVAL, EISDIR, ENOTDIR
+from pathlib import PurePosixPath
 from typing import ClassVar
 
 from mfusepy import FuseOSError
 
+from stacfs.fs.draft import Draft
 from stacfs.fs.guard import Guard
 from stacfs.fs.handles import Handles
 from stacfs.fs.ino import ino
 from stacfs.fs.lookup import lookup
-from stacfs.fs.refusals import Refusals
 from stacfs.fs.stat import stat
+from stacfs.fs.surface import Opened, Surface
 from stacfs.nodes.blob import Blob
 from stacfs.nodes.folder import Folder
 from stacfs.nodes.link import Link
@@ -22,18 +24,19 @@ from stacfs.nodes.payload import Payload
 type Entry = tuple[str, dict[str, int], int]
 
 
-class Stacfs(Refusals):
+class Stacfs(Surface):
     """The FUSE operations of one mount.
 
     Every callback resolves its path through the node layer, except the
-    callbacks by handle: after ``open``, ``read`` uses the opened node.
+    callbacks by handle: after ``open``, ``read`` uses the opened node, and
+    ``write`` the draft of a written ``filter.json``.
 
     :ivar use_ns: Times are integer nanoseconds (mfusepy).
     :ivar flag_nullpath_ok: Callbacks by handle accept no path (mfusepy).
     :ivar _mount: The mount state.
     :ivar _handles: Open files: the node and its inode number.
     :ivar _owner: The user and group IDs that own every entry.
-    :ivar _mtime: The modification time of every entry, in nanoseconds.
+    :ivar _mtime: The modification time of the entries, in nanoseconds.
     :ivar _close: Releases clients and caches at ``destroy``.
     """
 
@@ -41,7 +44,7 @@ class Stacfs(Refusals):
     flag_nullpath_ok: ClassVar[bool] = True
 
     _mount: Mount
-    _handles: Handles[tuple[Blob | Payload, int]]
+    _handles: Handles[Opened]
     _owner: tuple[int, int]
     _mtime: int
     _close: Callable[[], None]
@@ -59,7 +62,8 @@ class Stacfs(Refusals):
         Args:
             mount: The mount state.
             owner: The user and group IDs that own every entry.
-            mtime: The modification time of every entry, in nanoseconds.
+            mtime: The modification time of every entry, in nanoseconds;
+                below a written query directory, its later stamp wins.
             close: Releases clients and caches at ``destroy``.
         """
         self._mount = mount
@@ -83,12 +87,19 @@ class Stacfs(Refusals):
                 errno of the lookup.
         """
         with Guard(self._mount.log, path):
-            opened = None if fh is None else self._handles.get(fh)
+            held = None if fh is None else self._handles.get(fh)
+            opened = held.node() if isinstance(held, Draft) else held
             if opened is None:
                 if path is None:
                     raise FuseOSError(EBADF)
                 opened = lookup(self._mount, path)
-            return stat(*opened, self._owner, self._mtime)
+            raw = (
+                held.where
+                if isinstance(held, Draft)
+                else PurePosixPath(path or "/").parts[1:]
+            )
+            mtime = max(self._mtime, self._mount.queries.stamp(raw))
+            return stat(*opened, self._owner, mtime)
 
     def readdir_with_offset(self, path: str, offset: int, fh: int) -> list[Entry]:
         """Return the entries of a directory after ``offset``.
@@ -118,7 +129,7 @@ class Stacfs(Refusals):
             return entries[offset:]
 
     def access(self, path: str, amode: int) -> int:
-        """Check access: write only to writable directories, execute only to directories.
+        """Check access: write only to the query surface, execute only to directories.
 
         Args:
             path: The path.
@@ -133,14 +144,15 @@ class Stacfs(Refusals):
         with Guard(self._mount.log, path):
             node, _ = lookup(self._mount, path)
             folder = isinstance(node, Folder)
-            if amode & os.W_OK and not (folder and node.writable):
+            writable = isinstance(node, Folder | Blob) and node.writable
+            if amode & os.W_OK and not writable:
                 raise FuseOSError(EACCES)
             if amode & os.X_OK and not folder:
                 raise FuseOSError(EACCES)
             return 0
 
     def open(self, path: str, flags: int) -> int:
-        """Open a file for reading.
+        """Open a file; only a written ``filter.json`` opens for writing.
 
         Args:
             path: The file.
@@ -150,12 +162,12 @@ class Stacfs(Refusals):
             The new handle.
 
         Raises:
-            FuseOSError: ``EROFS`` for writing, ``EISDIR`` for a directory,
-                ``EINVAL`` for a symlink; the errno of the lookup.
+            FuseOSError: ``EROFS`` for writing elsewhere, ``EISDIR`` for a
+                directory, ``EINVAL`` for a symlink; the errno of the lookup.
         """
         with Guard(self._mount.log, path):
             if flags & os.O_ACCMODE != os.O_RDONLY:
-                raise FuseOSError(EROFS)
+                return self._draft(path, flags)
             node, number = lookup(self._mount, path)
             if isinstance(node, Folder):
                 raise FuseOSError(EISDIR)
@@ -182,14 +194,16 @@ class Stacfs(Refusals):
             opened = self._handles.get(fh)
             if opened is None:
                 raise FuseOSError(EBADF)
-            match opened[0]:
+            match opened if isinstance(opened, Draft) else opened[0]:
+                case Draft(data=draft):
+                    return bytes(draft[offset : offset + size])
                 case Blob(data=data):
                     return data[offset : offset + size]
                 case Payload(url=url, size=total):
                     return self._mount.reader.read(url, offset, size, total)
 
     def release(self, path: str | None, fh: int) -> int:
-        """Close an open file.
+        """Close an open file; a changed draft becomes the committed filter.
 
         Args:
             path: Unused.
@@ -199,7 +213,9 @@ class Stacfs(Refusals):
             ``0``.
         """
         del path
-        self._handles.drop(fh)
+        opened = self._handles.drop(fh)
+        if isinstance(opened, Draft) and opened.dirty:
+            self._mount.queries.commit(opened.where, bytes(opened.data))
         return 0
 
     def readlink(self, path: str) -> str:

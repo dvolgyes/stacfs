@@ -130,27 +130,35 @@ def test_access(ops: Stacfs) -> None:
 
 
 @pytest.mark.parametrize(
-    "name",
+    ("name", "args"),
     [
-        "chmod",
-        "chown",
-        "rename",
-        "link",
-        "symlink",
-        "mknod",
-        "setxattr",
-        "removexattr",
-        "mkdir",
-        "rmdir",
-        "create",
-        "truncate",
-        "write",
-        "unlink",
-        "utimens",
+        *[
+            (name, (TIF, 0))
+            for name in (
+                "chmod",
+                "chown",
+                "rename",
+                "link",
+                "symlink",
+                "mknod",
+                "setxattr",
+                "removexattr",
+                "mkdir",
+                "truncate",
+            )
+        ],
+        ("create", (TIF, 0o644, os.O_WRONLY)),
+        ("utimens", (TIF, None)),
+        ("open", (TIF, os.O_WRONLY)),
+        ("rmdir", (TIF,)),
+        ("unlink", (TIF,)),
+        ("mkdir", ("/cdse/plain", 0o755)),
     ],
 )
-def test_mutations_are_refused(ops: Stacfs, name: str) -> None:
-    assert errno(lambda: getattr(ops, name)(TIF, 0)) == EROFS
+def test_mutations_outside_the_query_surface_are_refused(
+    ops: Stacfs, name: str, args: tuple[object, ...]
+) -> None:
+    assert errno(lambda: getattr(ops, name)(*args)) == EROFS
 
 
 def test_unexpected_failure_is_logged_eio(tmp_path: Path) -> None:

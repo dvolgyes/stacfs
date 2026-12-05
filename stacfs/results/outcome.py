@@ -1,6 +1,7 @@
 """The result sets behind one query directory (§5.2, §5.5)."""
 
 from dataclasses import dataclass
+from errno import EIO
 
 from stacfs.backends.page import Matched
 from stacfs.errors import StacError
@@ -17,16 +18,24 @@ class Outcome:
     :ivar name: The query label, or ``None``.
     :ivar parts: Provider name and snapshot, in provider-name order.
     :ivar keep: Most items in the result files.
+    :ivar problem: Why the written filter is invalid; such a query sends nothing.
     """
 
     query: Query
     name: str | None
     parts: tuple[tuple[str, Progress], ...]
     keep: int
+    problem: str | None = None
 
     @property
     def state(self) -> State:
-        """``error`` when every provider failed, ``partial`` when some did."""
+        """The overall state.
+
+        ``error`` for an invalid filter and when every provider failed,
+        ``partial`` when some did.
+        """
+        if self.problem is not None:
+            return "error"
         states = {p.state for _, p in self.parts}
         if not states or states == {"pending"}:
             return "pending"
@@ -43,6 +52,8 @@ class Outcome:
         Raises:
             StacError: The failure of the result set when its state is ``error``.
         """
+        if self.problem is not None:
+            raise StacError(EIO, self.problem)
         if self.state == "error":
             failure = next(p.failure for _, p in self.parts if p.failure is not None)
             raise StacError(failure.code, failure.message)

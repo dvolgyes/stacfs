@@ -6,8 +6,8 @@ from typing import NoReturn
 from mfusepy import FuseOSError
 
 
-class _Frozen:
-    """Refuses the mutations that stay refused on the whole mount."""
+class Refusals:
+    """Refuses the mutations outside the query surface with ``EROFS`` (§10)."""
 
     def chmod(self, *_: object) -> NoReturn:
         """Refuse ``chmod``.
@@ -67,69 +67,6 @@ class _Frozen:
 
     def removexattr(self, *_: object) -> NoReturn:
         """Refuse ``removexattr``.
-
-        Raises:
-            FuseOSError: Always ``EROFS``.
-        """
-        raise FuseOSError(EROFS)
-
-
-class Refusals(_Frozen):
-    """Refuses every mutation with ``EROFS``.
-
-    Phase 3 overrides the query-surface mutations below (§6.2, §6.3).
-    """
-
-    def mkdir(self, *_: object) -> NoReturn:
-        """Refuse ``mkdir``.
-
-        Raises:
-            FuseOSError: Always ``EROFS``.
-        """
-        raise FuseOSError(EROFS)
-
-    def rmdir(self, *_: object) -> NoReturn:
-        """Refuse ``rmdir``.
-
-        Raises:
-            FuseOSError: Always ``EROFS``.
-        """
-        raise FuseOSError(EROFS)
-
-    def create(self, *_: object) -> NoReturn:
-        """Refuse ``create``.
-
-        Raises:
-            FuseOSError: Always ``EROFS``.
-        """
-        raise FuseOSError(EROFS)
-
-    def truncate(self, *_: object) -> NoReturn:
-        """Refuse ``truncate``.
-
-        Raises:
-            FuseOSError: Always ``EROFS``.
-        """
-        raise FuseOSError(EROFS)
-
-    def write(self, *_: object) -> NoReturn:
-        """Refuse ``write``.
-
-        Raises:
-            FuseOSError: Always ``EROFS``.
-        """
-        raise FuseOSError(EROFS)
-
-    def unlink(self, *_: object) -> NoReturn:
-        """Refuse ``unlink``.
-
-        Raises:
-            FuseOSError: Always ``EROFS``.
-        """
-        raise FuseOSError(EROFS)
-
-    def utimens(self, *_: object) -> NoReturn:
-        """Refuse ``utimens``.
 
         Raises:
             FuseOSError: Always ``EROFS``.

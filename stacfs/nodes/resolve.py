@@ -16,17 +16,27 @@ from stacfs.paths.reserved import META
 def resolve(mount: Mount, location: Location) -> Node:
     """Return what ``location`` names.
 
+    A directory that can hold query directories also lists the written-form
+    query directories registered in it (§6.2). A name that does not exist
+    gives ``StacError`` with ``ENOENT``; a failing source gives its error.
+
     Args:
         mount: The mount state.
         location: The parsed path.
 
     Returns:
         The node.
-
-    Raises:
-        StacError: ``ENOENT`` for a name that does not exist; the backend's
-            error when a source fails.
     """
+    found = _node(mount, location)
+    if not (isinstance(found, Folder) and found.writable):
+        return found
+    listed = found.names
+    return Folder(
+        lambda: [*listed(), *mount.queries.children(location.raw)], writable=True
+    )
+
+
+def _node(mount: Mount, location: Location) -> Node:
     if location.kind != "object":
         return filtered(mount, location)
     parts = location.parts

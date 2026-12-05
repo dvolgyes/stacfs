@@ -54,8 +54,13 @@ def advance(progress: Progress, page: Page, cut: Cut, now: float) -> Progress:
         failure=None,
         executed=progress.executed if progress.executed is not None else now,
         seen=progress.seen if cursor is None else progress.seen | {cursor},
+        capped=_capped(page, len(items), full=full),
     )
 
 
 def _slim(doc: Doc) -> Doc:
     return {k: doc[k] for k in ("id", "collection") if k in doc}
+
+
+def _capped(page: Page, kept: int, *, full: bool) -> bool:
+    return full and (len(page.items) > kept or page.cursor is not None)

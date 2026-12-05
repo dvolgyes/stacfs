@@ -420,7 +420,7 @@ They cover every item below the scope of the query directory: root scope covers 
 | `filter.json` | Path form: the canonical effective filter as a STAC item-search body, read-only. Written form: the bytes last written (§6.3). |
 | `status.json` | `{"state": "pending" \| "ok" \| "partial" \| "error", "executed_at", "name", "effective": {...}, "warnings": [], "error": {...} \| null, "request": {...}}`. `name` is the query label or `null`; `effective` is the effective filter. Always readable. |
 | `count.txt` | Matched count as an integer, or `unknown`. |
-| `context.json` | `{"matched", "matched_kind": "exact" \| "estimate" \| "unknown", "returned", "limit"}` |
+| `context.json` | `{"matched", "matched_kind": "exact" \| "estimate" \| "unknown", "returned", "limit", "truncated"}`; `truncated` is `true` when the server has, or may have, items that the result files omit, because of `limit`, `max_result_items`, or the merge of several providers |
 | `results.tsv` | Header row, then one row per item: `rank`, `provider`, `collection`, `id`, `datetime`, then the columns in `tsv_columns` (default `eo:cloud_cover`, `platform`, `gsd`, `proj:code`). Empty cell when absent. |
 | `results.geojson` | FeatureCollection of the exposed items, hrefs redacted (§8.6). |
 

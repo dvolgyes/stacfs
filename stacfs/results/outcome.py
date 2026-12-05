@@ -51,6 +51,15 @@ class Outcome:
         ]
         return merge(parts, self.query.sortby)[: self.keep]
 
+    def truncated(self) -> bool:
+        """Whether the server has, or may have, items that the result files omit."""
+        held = [len(p.items) for _, p in self.parts]
+        if sum(min(n, self.keep) for n in held) > self.keep:
+            return True
+        return any(
+            p.more or p.capped or len(p.items) > self.keep for _, p in self.parts
+        )
+
     def matched(self) -> tuple[int | None, Matched]:
         """Return the matched count over all providers and how exact it is."""
         firsts = [p.pages[0] for _, p in self.parts if p.pages]

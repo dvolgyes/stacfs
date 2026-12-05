@@ -6,7 +6,7 @@ from stacfs.results.outcome import Outcome
 
 
 def context(outcome: Outcome) -> bytes:
-    """Return the matched count, its kind, the returned items, and the limit.
+    """Return the matched count, its kind, the returned items, the limit, and truncation.
 
     Args:
         outcome: The snapshots; an ``error`` state raises its failure.
@@ -21,5 +21,6 @@ def context(outcome: Outcome) -> bytes:
         "matched_kind": kind,
         "returned": returned,
         "limit": outcome.query.limit,
+        "truncated": outcome.truncated(),
     }
     return (json.dumps(doc, indent=2) + "\n").encode()

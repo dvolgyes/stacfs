@@ -268,7 +268,7 @@ FIRST = Page(
     1,
     "exact",
 )
-DONE = outcome(("pc", Progress(pages=(FIRST,), executed=0.0)))
+DONE = outcome(("pc", Progress(pages=(FIRST,), more=False, executed=0.0)))
 
 
 def test_count_is_the_match_or_unknown() -> None:
@@ -294,6 +294,7 @@ def test_context_and_geojson() -> None:
         "matched_kind": "exact",
         "returned": 1,
         "limit": None,
+        "truncated": False,
     }
     assert json.loads(geojson(DONE))["features"][0]["id"] == "i0"
 
@@ -325,3 +326,27 @@ def test_tsv_cells_are_clean() -> None:
     row = tsv(done).decode().splitlines()[1].split("\t")
     assert row[3] == "a?b?"
     assert row[6] == '["x"]'
+
+
+@pytest.mark.parametrize(
+    ("total", "keep", "limit", "truncated"),
+    [
+        (3, 3, None, False),
+        (7, 3, None, True),
+        (5, 5, 5, False),
+        (5, 5, 2, True),
+        (5, 2, 5000, True),
+    ],
+)
+def test_context_tells_whether_items_were_left_out(
+    total: int, keep: int, limit: int | None, truncated: bool
+) -> None:
+    found = walk(Paged(total, 2), keep=keep, limit=limit).head()
+    got = json.loads(context(outcome(("pc", found), keep=keep)))
+    assert got["truncated"] is truncated
+
+
+def test_merged_providers_beyond_keep_are_truncated() -> None:
+    whole = walk(Paged(2, 2), keep=3).head()
+    assert not json.loads(context(outcome(("a", whole), keep=3)))["truncated"]
+    assert json.loads(context(outcome(("a", whole), ("b", whole), keep=3)))["truncated"]

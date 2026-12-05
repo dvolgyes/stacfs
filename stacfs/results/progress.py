@@ -21,6 +21,7 @@ class Progress:
     :ivar failure: Why the last request failed, if it did.
     :ivar executed: When the first page arrived, in seconds since the epoch.
     :ivar seen: The cursors already requested, to detect a cycle.
+    :ivar capped: Whether ``limit`` ended the walk before the server's items ended.
     """
 
     pages: tuple[Page, ...] = ()
@@ -29,6 +30,7 @@ class Progress:
     failure: Failure | None = None
     executed: float | None = None
     seen: frozenset[Cursor] = frozenset()
+    capped: bool = False
 
     @property
     def state(self) -> State:

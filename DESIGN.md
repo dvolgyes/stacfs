@@ -35,6 +35,7 @@ Decision states used in this document:
 | D16 | Browse tiles (`browse/{z}/{x}/{y}.png`) are removed from scope. | DECIDED | §16 |
 | D17 | Backends are synchronous. | DECIDED (original design) | §14 |
 | D18 | rasterio and hypothesis are approved as test or runtime dependencies; pydantic is approved as a runtime dependency. Each needs a registry check before it is added. | DECIDED | §19 |
+| D19 | pystac-client and rustac are not reused for now. Temporary deferral: the backend logic will be replaced later, and the question reopens then. | DECIDED | §14 |
 
 ---
 
@@ -712,8 +713,8 @@ Search uses the local evaluator (§5.4).
 Backends are synchronous and share one `Fetcher`.
 Asynchronous backends are deferred until profiling shows blocking.
 
-Reuse question (OPEN): pystac-client and rustac implement much of this client logic.
-A registry and fit check is pending (§21).
+pystac-client and rustac are not used for now (D19).
+The backend logic will be replaced later; that replacement reopens the reuse question.
 
 ---
 
@@ -860,5 +861,4 @@ Each increment lists its test, implementation sketch, and completion check.
 | # | Question | Needed for | Next check |
 | -- | -- | -- | -- |
 | Q4 | Can the URL policy check the connected address under fsspec, for each protocol? | P1.5 | Prototype (§9.4 check 2) |
-| Q5 | Reuse pystac-client or rustac for backend logic. | P2.1 | Registry check; compare API with the `Backend` protocol |
 | Q7 | Default values (limits, TTLs, timeouts, block size). | P4.3 | Measurement |

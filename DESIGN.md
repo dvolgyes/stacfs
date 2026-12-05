@@ -44,7 +44,8 @@ Decision states used in this document:
 | D25 | Query directories `?q=EXPR`, with the alias `?search=EXPR`, at any directory level above items. A query directory filters everything below it; nested query directories combine with AND. An optional `NAME:` prefix labels a query and does not change its results. Each query directory shows its filter in `filter.json`. A query directory keeps the name that the user typed. Replaces `q/…` and `search/{name}/`. | DECIDED | §6, [ADR-0002](docs/adr/0002-query-directories.md) |
 | D26 | Every STAC document is normalized when loaded: each href becomes absolute. A local file can be the root of a `--map` provider, but no href can refer to a local file; such hrefs are removed. | DECIDED | §9.3 |
 | D27 | Asset data files are named after the asset, `{key}.{ext}` (for example `B04.tif`), directly in the item directory. Trusted rename rules (built-in per provider, or in the config) can change the name. | DECIDED (rule format ADOPTED) | §8.1 |
-| D28 | Above the item level, a filter selects collections only by `collections` and by the collection extent (`bbox`, `datetime`). Property filters, `ids`, and CQL2 apply to items only. | ADOPTED (follows D25; listing a provider then needs no search per collection) | §6.5 |
+| D28 | Above the item level, a filter selects collections only by `collections` and by the collection extent (`bbox`, `datetime`). Property filters, `ids`, and CQL2 apply to items only. | DECIDED (listing a provider then needs no search per collection) | §6.5 |
+| D29 | Built-in providers: `ms_planetary_computer`, `earth_search`, `copernicus_dataspace`, `nasa_maap`, `usgs_astrogeology`, `met_nbs`. Besides the two the owner named, a provider is built in only when its data passes an anonymous read test. | DECIDED (selection); ADOPTED (names and flags) | §3.1, §19.1 |
 
 ---
 
@@ -197,8 +198,16 @@ Providers come from three sources:
    | Name | Flag | Root | Credentials | Asset names |
    | -- | -- | -- | -- | -- |
    | `ms_planetary_computer` | `--provider-mpc` / `--no-provider-mpc` | `https://planetarycomputer.microsoft.com/api/stac/v1` | Anonymous SAS token per storage container (D21); subscription key optional | `{key}.{ext}` |
+   | `earth_search` | `--provider-earth-search` / `--no-provider-earth-search` | `https://earth-search.aws.element84.com/v1` | None; anonymous S3 in `us-west-2`. `naip` and `landsat-c2-l2` are requester-pays and need AWS credentials. | `{key}.{ext}` |
+   | `copernicus_dataspace` | `--provider-cdse` / `--no-provider-cdse` | `https://stac.dataspace.copernicus.eu/v1` | Catalog and search anonymous; data needs CDSE S3 keys (free registration) on `eodata.dataspace.copernicus.eu` (§9.6) | `{key}.{ext}` (keys are already `B04_10m`) |
+   | `nasa_maap` | `--provider-maap` / `--no-provider-maap` | `https://stac.maap-project.org` | None; anonymous S3 | `{key}.{ext}` |
+   | `usgs_astrogeology` | `--provider-astrogeology` / `--no-provider-astrogeology` | `https://stac.astrogeology.usgs.gov/api` | None; anonymous HTTPS on S3 | `{key}.{ext}` |
+   | `met_nbs` | `--provider-nbs` / `--no-provider-nbs` | `https://nbs.csw.met.no/stac` | None; anonymous HTTPS | Rule: key `WWW:DOWNLOAD-1.0-http--download` → `product.{ext}` |
 
-   Further built-in providers are an open question (Q8).
+   Selection (D29): the owner chose Earth Search and Copernicus Data Space, and asked for further NASA, USGS, and Norwegian providers only when their data is readable without an account.
+   Each of the further providers passed an anonymous 16-byte range read on 2026-12-05 (§19.1).
+   Copernicus Data Space fails that test; it is built in by the owner's choice, and its data reads need credentials.
+   Rejected after the same test: NASA VEDA (`s3://veda-data-store` answers 403 without credentials), NASA CMR-STAC (Earthdata Login), USGS LandsatLook (login or requester-pays), ESA MAAP (`catalog.maap.eo.esa.int` answers 415 for item requests).
    A Planetary Computer collection that advertises `msft:requires_account` counts as account-protected only when a read with an anonymous token fails (observed 2026-12-05: `sentinel-1-rtc` advertises it, and an anonymous token reads its data).
 
 2. **Mapped providers:** `--map NAME=TARGET`, repeatable.
@@ -468,12 +477,12 @@ NAME       := [A-Za-z0-9_-]{1,64}
 - `NAME` is a label for readability.
   It does not change the filter.
   `status.json` shows it.
-- **Name or property (OPEN, Q9).**
+- **Name or property (DECIDED).**
   STAC property names also contain `:` (`eo:cloud_cover`), so `?q=eo:cloud_cover@lt=20` can be read as the name `eo` with the constraint `cloud_cover@lt=20`.
-  Interim rule: the text before the first `:` is the name when it matches `NAME`.
+  Rule: the text before the first `:` is the name when it matches `NAME`.
   A query without a name whose first constraint is a prefixed property starts with `:` (`?q=:eo:cloud_cover@lt=20`) or puts another constraint first.
   `status.json` shows the parsed name and filter, so a misread is visible.
-- Constraints are separated by `&` (ADOPTED; Q10).
+- Constraints are separated by `&` (DECIDED).
   Constraint order does not change the query.
 - `?q=A&B` and the nested `?q=A/?q=B` give the same result set (§6.5).
   Nesting is the way around the 255-byte limit of one path segment.
@@ -1137,7 +1146,7 @@ Re-check a row when its live test fails; providers change.
 | Provider | Kind | Assets | Range | Notes |
 | -- | -- | -- | -- | -- |
 | Planetary Computer | API | Azure blob, SAS token (D21) | 206 | `next` links only; no `numberMatched` |
-| Earth Search (Element 84) | API | HTTPS (S3 public) | 206 |  |
+| Earth Search (Element 84) | API | HTTPS (S3 public) | 206 | `naip` (`s3://naip-analytic`) and `landsat-c2-l2` (`s3://usgs-landsat`) answer 403: requester-pays |
 | Brazil Data Cube (INPE) | API | HTTPS | 206 |  |
 | CanElevation | API | HTTPS | 206 | Single assets above 100 GB: a full download is never an option |
 | swisstopo, MeteoSwiss | API (shared) | HTTPS | 206 | No `Accept-Ranges` header; collections paged |
@@ -1148,7 +1157,11 @@ Re-check a row when its live test fails; providers change.
 | LINES (NZ elevation) | static | relative hrefs on S3 HTTPS | 206 | Hundreds of collections below the root |
 | USGS LandsatLook | API | HTTPS needs login; `s3://usgs-landsat` is requester-pays | login redirect | Unauthenticated HTTPS reads end at an HTML login page (D22) |
 | NASA CMR-STAC | API | HTTPS needs Earthdata Login | 401 | Collections paged |
-| Copernicus Data Space (ESA) | API | `s3://eodata` on CDSE S3; HTTPS OData alternate needs an OIDC token | 401 without token | 429 under load; collections paged (443); S3 endpoint is not AWS (§9.6) |
+| Copernicus Data Space (ESA) | API | `s3://eodata` on CDSE S3; HTTPS OData alternate needs an OIDC token | S3 403 `InvalidAccessKeyId`, OData 401 without credentials | 429 under load; collections paged (443); S3 endpoint is not AWS (§9.6) |
+| NASA MAAP | API | `s3://nasa-maap-data-store` (public); some hrefs on other hosts | 206 | Some assets answer 404 |
+| USGS Astrogeology | API | HTTPS on public S3 | 206 | Planetary bodies (Moon, Mars, …); coordinates are not on Earth |
+| MET Norway NBS | API | HTTPS zip (SAFE) and OPeNDAP | 206 for zip; 400 for OPeNDAP | Collection IDs are UUIDs; titles are product types (`S2A-MSI-L2A`) |
+| NASA VEDA | API | `s3://veda-data-store` | 403 (regional endpoint) | Not free for byte reads; rendered tiles only |
 
 Copernicus Data Space limits each user to 4 connections and 20 MB/s; range support of its S3 service is not yet measured, because it needs credentials.
 The current static backend lists only the root's direct children and does not cache documents, so Overture and LINES are covered only at fetch level until the static backend of §14 exists.
@@ -1206,6 +1219,5 @@ Each increment lists its test, implementation sketch, and completion check.
 | -- | -- | -- | -- |
 | Q4 | Can the URL policy check the connected address under fsspec, for each protocol? | P1.5 | Prototype (§9.4 check 2) |
 | Q7 | Default values (limits, TTLs, timeouts, block size). | P4.3 | Measurement |
-| Q8 | Which further built-in providers, with which flags and rename rules? Candidates: Earth Search, Copernicus Data Space. | P2.6 | User decision |
-| Q9 | Separator between query name and expression: `:` with the interim rule of §6.2, or a sequence that cannot occur in property names, such as `::`. | P3.1 | User decision |
-| Q10 | `&` as the constraint separator inside one segment (ADOPTED in this revision; it needs shell quoting). | P3.1 | User confirmation |
+| Q11 | MET Norway NBS collection IDs are UUIDs. Should a trusted rule name collection directories from another field, such as the title (`S2A-MSI-L2A`)? | P2.6 | User decision |
+| Q12 | `usgs_astrogeology` items are on the Moon, Mars, and other bodies. A root-level `bbox` would match them with Earth coordinates. Exclude non-Earth items from `bbox` and `intersects` filters by default, or leave it to the user? | P3.3 | User decision |

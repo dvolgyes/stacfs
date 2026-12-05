@@ -29,7 +29,8 @@ Once agents and scripts depend on it, a change is costly.
 3. `?q=` and `?search=` give the same result set.
    The directory is never renamed, redirected, or linked to the other spelling.
 4. `NAME` does not change the result set.
-   The text before the first `:` is a name when it matches `[A-Za-z0-9_-]{1,64}`; this interim rule is open (Q9).
+   The text before the first `:` is a name when it matches `[A-Za-z0-9_-]{1,64}`.
+   A query without a name whose first constraint is a prefixed property starts with `:` (`?q=:eo:cloud_cover@lt=20`).
 5. Every query directory has `filter.json`: read-only with the effective filter for the path form, writable for a name-only segment (`?q=NAME`).
 6. `mkdir` on a query segment registers it, so that its parent lists it; other query directories resolve but are not listed.
 
@@ -53,5 +54,5 @@ Once agents and scripts depend on it, a change is costly.
 - **`q/` and `search/{name}/` from ADR-0001:** rejected; the owner asked for prefix syntax without an extra level, and the fixed directories do not compose across levels.
 - **One constraint per segment (`?q=bbox=…/?q=datetime=…`) only:** valid and supported through nesting, but long for common queries; `&` keeps a typical query in one segment.
 - **A separator without shell meaning instead of `&` (for example `;` or `,`):** `;` also ends a shell command, and `,` already separates list values (`bbox`, `collections`).
-- **`::` as the name separator:** avoids the conflict with prefixed properties, at the cost of a less familiar spelling; kept open as Q9.
+- **`::` as the name separator:** avoids the conflict with prefixed properties, at the cost of a less familiar spelling; rejected by the owner in favor of `:` with the rule of item 4.
 - **Redirect or symlink from `?search=` to `?q=`:** rejected; the owner asked that the directory keep the spelling typed.

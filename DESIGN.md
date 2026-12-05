@@ -20,7 +20,7 @@ Decision states used in this document:
 | D1 | Queries are accepted in two forms: encoded in the path and as a written JSON filter. Both forms resolve to the same result set. D25 revises the syntax of both forms. | DECIDED | §6, [ADR-0001](docs/adr/0001-query-interface.md) |
 | D2 | Asset data is read only through the mount. Generated VRT files reference mount paths. The agent never receives pre-signed URLs, `/vsicurl/` paths, or credentials. | DECIDED | §8 |
 | D3 | Mount with `ro=False`. Every mutating callback returns `EROFS` except the named-query surface. | ADOPTED (required by D1) | §10 |
-| D4 | One `ResultSet` abstraction for collection listings and all query scopes. Forward-only cursor pagination. No `page_N` directories. | ADOPTED (fixes random-access paging defect) | §5 |
+| D4 | One `ResultSet` abstraction for collection listings and all query scopes. Forward-only cursor pagination: a page number is never sent to a server. Numbered page directories are views of the cursor walk (D31). | ADOPTED (fixes random-access paging defect) | §5 |
 | D5 | One canonical directory per item: `/{provider}/{coll}/{id}/` (D24). Query directories contain symlinks to it whose targets are computed, not written by hand. | ADOPTED (fixes broken symlink targets) | §4.3 |
 | D6 | One reversible encoding for every name that comes from catalog data. | ADOPTED (fixes name collisions) | §4.2 |
 | D7 | Credentials bind to URL prefixes, not to catalogs. | ADOPTED (security) | §9.2 |
@@ -47,6 +47,7 @@ Decision states used in this document:
 | D28 | Above the item level, a filter selects collections only by `collections` and by the collection extent (`bbox`, `datetime`). Property filters, `ids`, and CQL2 apply to items only. | DECIDED (listing a provider then needs no search per collection) | §6.5 |
 | D29 | Built-in providers: `ms_planetary_computer`, `earth_search`, `copernicus_dataspace`, `nasa_maap`, `usgs_astrogeology`, `met_nbs`. Besides the two the owner named, a provider is built in only when its data passes an anonymous read test. | DECIDED (selection); ADOPTED (names and flags) | §3.1, §19.1 |
 | D30 | Copernicus Data Space login: username and password from `--cdse-user` / `--cdse-pass`, the environment (`CDSE_USERNAME`, `CDSE_PASSWORD`), `.env.local`, or `.env`, in this order. stacfs gets an OpenID Connect token and reads data through the HTTPS OData alternate. Credentials and tokens are never logged. | DECIDED (sources, no logging); ADOPTED (token handling, data href) | §9.2 |
+| D31 | Every directory that lists items is paged: it lists page 1, a link `@next`, and a directory `@page/` with one directory per page. Page `n` is reached by walking server `next` links (D20). `@page/` lists every page when the exact count is known and the page count is small; otherwise it lists the reached pages and one more. | DECIDED (paging in the namespace, `@next`, numbered pages when the count is known); ADOPTED (names `@page` and `@prev`, limits, listing rule) | §5.6 |
 
 ---
 
@@ -143,7 +144,9 @@ Dependency rules:
         ├── assets/{key}/      collection assets, same files as item assets
         ├── queryables.json    API only, when offered
         ├── ?q=EXPR/           query directory over this collection
-        └── {id}/              canonical item directory (§4.3)
+        ├── @next              -> @page/2, when there is a second page (§5.6)
+        ├── @page/{n}/         page directories with symlinks to items (§5.6)
+        └── {id}/              canonical item directory (§4.3); page 1 is listed here
             ├── item.json      full object; projection files (§7)
             ├── properties/{key}
             ├── {name}.{ext}   asset data, for example B04.tif (§8.1)
@@ -171,7 +174,8 @@ A query directory contains:
 └── the filtered children of the directory that contains the query directory:
       at root:        {provider}/   filtered provider views
       at provider:    {coll}/       filtered collection views
-      at collection:  {id}          symlinks to canonical item directories (§4.3)
+      at collection:  {id}          symlinks to canonical item directories (§4.3),
+                                    page 1, with @next and @page/ (§5.6)
 ```
 
 Example: Sentinel-2 items over Berlin with less than 20 % cloud cover.
@@ -184,7 +188,7 @@ Example: Sentinel-2 items over Berlin with less than 20 % cloud cover.
 Removed relative to the previous revision (D24, D25):
 `collections/`, `items/`, `q/…`, `search/{name}/`, and `query.json` (replaced by `filter.json`).
 Removed relative to `stacfs.md`:
-`.catalog/` (its files move to `{provider}/`), `items/page_N/`, `items/.pagination/`, `browse/` (D16), `.warning` sibling files (replaced by `access`), and `search_schema.json` (§6.4).
+`.catalog/` (its files move to `{provider}/`), `items/page_N/` (replaced by `@page/{n}/`, D31), `items/.pagination/`, `browse/` (D16), `.warning` sibling files (replaced by `access`), and `search_schema.json` (§6.4).
 
 ### 3.1 Providers (D23)
 
@@ -223,7 +227,7 @@ Providers come from three sources:
 
 Rules:
 
-- A provider name must be unchanged by `encode` (§4.2) and must not start with `.` or `?`.
+- A provider name must be unchanged by `encode` (§4.2) and must not start with `.`, `?`, or `@`.
   Names are case-sensitive; built-in names are lowercase.
 - Two enabled providers with the same name stop the mount with an error.
   This includes a mapped provider that has the name of an enabled built-in provider.
@@ -291,7 +295,8 @@ One function pair, `encode(name)` and `decode(name)` in `names.py`, converts the
 - `%` (the escape character itself),
 - `/` and NUL (invalid in POSIX names),
 - a leading `.` (prevents `.`, `..`, and hidden names),
-- a leading `?` (prevents names that look like query segments).
+- a leading `?` (prevents names that look like query segments),
+- a leading `@` (prevents names that look like page entries, §5.6).
 
 Colons are valid in Linux file names, so `eo:cloud_cover` stays `eo:cloud_cover`.
 The earlier `:` → `__` mapping is dropped, because it cannot be reversed.
@@ -310,9 +315,9 @@ On a name conflict, the earlier kind in this order wins:
 | Directory | Precedence |
 | -- | -- |
 | Provider | fixed files (`catalog.json`, `conformance.txt`, `queryables.json`), then collection IDs |
-| Collection | fixed entries (`collection.json`, `summaries`, `assets`, `queryables.json`), then projected keys, then item IDs |
+| Collection | fixed entries (`collection.json`, `summaries`, `assets`, `queryables.json`, `@next`, `@page`), then projected keys, then item IDs |
 | Item | fixed entries (`item.json`, `properties`, `assets`, `vrt`), then asset data files, then projected keys |
-| Query directory | `filter.json` and result-set files, then nested query directories, then children |
+| Query directory | `filter.json`, result-set files, `@next`, and `@page`, then nested query directories, then children |
 
 A projected key that loses stays readable in the full JSON file.
 An asset data file that loses stays readable as `assets/{key}/data.{ext}`.
@@ -337,8 +342,8 @@ Examples:
 | `/?q=A/{p}/{coll}/?q=B/{id}` | `../../../../{p}/{coll}/{id}` |
 
 A collection directory resolves any item ID on lookup.
-Its listing shows the first `browse_limit` items (default 100) of the collection's default result set (§5) in server order, after its metadata entries.
-More items are reachable through `?q=limit=N`.
+Its listing shows page 1 of the collection's default result set (§5), after its metadata entries, then `@next` and `@page/`.
+Later pages are in `@page/{n}/` (§5.6).
 
 By-ID resolution:
 
@@ -360,7 +365,7 @@ A collection's item listing is the result set of the empty query at collection s
 Pagination is forward-only.
 STAC API pages are reached through `next` links, including links that carry a POST body.
 Static catalogs are reached through item and child links.
-No page can be addressed by number.
+No page number is sent to a server; the numbered page directories of §5.6 walk the `next` links.
 
 Paging rules (D20):
 
@@ -375,14 +380,17 @@ Paging rules (D20):
 - A repeated `next` URL (a cycle) ends the result set with state `partial`.
 - The walk is single-flight per result set (§15): concurrent readers do not fetch a page twice and cannot attach a page to the wrong position.
 
-`limit` bounds the number of items a result set exposes.
-The default is `default_limit` (100); the maximum is `max_limit` (1000).
+Each server request asks for `page_size` items (default 100, at most 1000); one server response is one page (§5.6).
+`limit=N` in a query bounds the items of the result set over all pages.
+Without `limit`, the result set ends where the server's `next` links end.
+The result files (`results.tsv`, `results.geojson`) hold the first `limit` items, at most `max_result_items` (default 1000); without `limit`, the first `default_limit` (100).
 
 A result set is executed lazily, on the first read of `count.txt`, `context.json`, `results.tsv`, or `results.geojson`, or on the first listing of a collection-scope query directory or collection view.
 Reading `filter.json` or `status.json` does not execute it.
 
 A result set is a snapshot.
-After `result_ttl_seconds` (default 300), the next access executes it again.
+After `result_ttl_seconds` (default 300) without access to it or to one of its pages, the next access executes it again.
+The time restarts at each access, so that a walk over many pages (§5.6) stays in one snapshot.
 The `st_mtime` of its files is the execution time.
 
 ### 5.2 Files in every query directory
@@ -439,6 +447,62 @@ Results from different providers are not deduplicated.
 One acquisition can appear under several providers with different item IDs, for example Planetary Computer `S2B_MSIL2A_20260614T101559_R065_T33UUU_20260614T122401` and Copernicus Data Space `S2B_MSIL2A_20260614T101559_N0512_R065_T33UUU_20260614T122401` (the processing baseline `N0512` is only in the second).
 `help.md` says this, and recommends `collections=` or a provider-scope query when one copy is enough.
 
+### 5.6 Page directories (D31)
+
+Every directory that lists items is paged: the collection directory, a filtered collection view below a query segment, and a collection-scope query directory.
+
+```
+{coll}/                          or  …/?q=…/{p}/{coll}/   or  {coll}/?q=…/
+├── … page 1: canonical item directories in {coll}/, symlinks elsewhere (§4.3)
+├── @next -> @page/2             when page 1 has a `next` link
+└── @page/
+    ├── 1/  2/  3/  …            listed by the rule below
+    └── {n}/
+        ├── {id} -> …            symlinks to canonical item directories (§4.3)
+        ├── @next -> ../{n+1}    when page n has a `next` link
+        └── @prev -> ../{n-1}    when n > 1
+```
+
+Example: `/{p}/{coll}/@page/7/{id}` links to `../../{id}`, which the collection directory resolves by ID (§4.3).
+
+**Pages.**
+
+- A page is one server response, requested with `limit=page_size`.
+  A server can return fewer items than requested; the page then holds fewer.
+  For static providers, a page is a slice of `page_size` items in traversal order.
+- `@page/1/` holds the same items as the directory's own listing.
+- Page names are decimal integers from 1, without leading zeros; `@page/01` and `@page/0` resolve to `ENOENT`.
+  `ls` sorts them as text; `ls -v` sorts them as numbers, and `help.md` says so.
+- A page with no items ends the result set, also when it has a `next` link.
+- `limit=N` (§5.1) ends the result set after `N` items; the last page is cut there.
+
+**Reaching a page.**
+
+- Pages are reached only through server `next` links (D20).
+  The result set keeps the `next` link of every page it reached, so a reached page costs at most one request after its items leave the cache, and `@next` from a reached page costs one request.
+- A lookup of a page after the last reached page walks forward from there.
+  One lookup makes at most `max_page_walk` (default 20) requests.
+  When the target is further, the lookup fails with `EIO`, the error log names the furthest reached page, and the reached pages stay.
+  A repeated lookup continues from there.
+  `help.md` recommends `@next` or a narrower query instead of a jump.
+- A lookup of a page after the last page resolves to `ENOENT`.
+
+**Listing `@page/`.**
+
+1. When the count is exact (`numberMatched`, §5.3) and the page count is at most `max_listed_pages` (default 1000): pages `1` to `ceil(min(count, limit) / s)`, without fetching them.
+   `s` is `page_size`, or the item count of page 1 when page 1 holds fewer than `page_size` items and has a `next` link (the server caps the page size).
+2. Otherwise: the reached pages, and the next page when the last reached page has a `next` link.
+   An estimated or unknown count uses this rule.
+
+Observed on 2026-12-05: Planetary Computer and Copernicus Data Space return no `numberMatched` for item lists or searches, so their pages are listed by rule 2.
+Earth Search, USGS Astrogeology, and MET Norway NBS return it; Earth Search `sentinel-2-l2a` has 52 355 481 items, which is more than `max_listed_pages` pages, so a narrower query is listed by rule 1 and the whole collection by rule 2.
+
+**Consistency.**
+The pages belong to one result-set snapshot (§5.1).
+When a snapshot expires and runs again on a catalog that changed (Planetary Computer and Copernicus Data Space add items continuously), page boundaries can move: a walk that crosses the expiry can see an item twice or miss one.
+The expiry restarts at each page access, so a continuous walk does not cross it.
+`status.json` gives `executed_at`.
+
 ---
 
 ## 6. Queries (D1)
@@ -456,7 +520,7 @@ One acquisition can appear under several providers with different item IDs, for 
 | `filters` | List of `(property, operator, value)`; operators `eq ne lt le gt ge in`. |
 | `cql2` | CQL2 text, AND-combined with `filters`. |
 | `sortby` | List of `(property, direction)`. |
-| `limit` | Integer, `1 ≤ limit ≤ max_limit`. |
+| `limit` | Integer, `limit ≥ 1`. Bounds the items over all pages; the result files hold at most `max_result_items` of them (§5.1). |
 | `passthrough` | Item-search fields that the path form cannot express (`intersects`, `fields`, `query`), from a written `filter.json` only. |
 
 The canonical form has sorted keys, sorted `filters`, and normalized numbers.
@@ -1103,7 +1167,7 @@ Expected impact, to be confirmed by a code audit:
 
 | Module | Expected change |
 | -- | -- |
-| `paths.py`, `nodes.py` | Rewrite: new grammar (no `page_N`, no `collections/` or `items/`), query segments, views, written filters, computed symlinks. |
+| `paths.py`, `nodes.py` | Rewrite: new grammar (`@page/{n}` and `@next` instead of `page_N`; no `collections/` or `items/`), query segments, views, written filters, computed symlinks. |
 | `materialize.py` | Replaced by `project.py` (generic projection, href redaction). |
 | `cog.py` | Becomes `assets.py`: add `spool` strategy, size order, single-flight. |
 | `config.py`, `auth.py` | New `credentials` list mapped to fsspec `storage_options`; remove per-catalog `auth`, `read_only`, `follow_next_automatically`, `page_size`, and the custom SigV4 and SAS signing. |
@@ -1160,6 +1224,7 @@ These parts are superseded:
 | VRT | Generated VRT opens in GDAL; pixel equality against direct reads of a local fixture COG | parallel |
 | Policy and credentials | Catalog href to `file:///etc/passwd` from an HTTP catalog or a local root → refused; `169.254.169.254` → refused; credential absent on other origins and on cross-origin redirects; redaction in `config.json`, hrefs, logs | parallel |
 | Paging (regression, every backend) | Mock server whose pages differ and that ignores `page=`: page 1 differs from page 0; no request contains `page=`; relative `next` resolved; end of links → end of result set; cross-origin, scheme-downgrade, and protocol-relative `next` links not followed; cycle stops; concurrent readers get the correct pages | parallel |
+| Page directories (D31) | Mock cursor server with and without `numberMatched`: `@page/1` equals the directory listing; `@next` and `@prev` targets; page `n` after page `n-1` costs one request; a jump above `max_page_walk` → `EIO`, a repeat continues; after the last page → `ENOENT`; `01` and `0` → `ENOENT`; listing by rule 1 (exact count, server-capped page size, `limit`) and rule 2 (unknown or estimated count, more than `max_listed_pages`); empty page with `next` ends; expiry restarts on page access; symlink targets from root, provider, and collection query scopes; item ID `@page` encoded to `%40page` | parallel |
 | Token credentials (regression) | Fake token endpoint: blob URL signed, existing query kept, token reused per container and refreshed before expiry, subscription key only on the token request, look-alike hosts (`….blob.core.windows.net.evil.example`), `http`, invalid container names, and already-signed URLs not signed; malformed token response → error; no `sig` in exception text | parallel |
 | CDSE login (D30) | Fake identity server and download host: source precedence (CLI over environment over `.env.local` over `.env`, per value); only one value → mount error naming it; `.env` never sourced, other names not exported; refresh before expiry, password grant after refresh expiry; `invalid_grant` disables the login without a retry; 401 on data → one new token and one retry; bearer only on the download origin, not on a redirect to another origin; sentinel username, password, and tokens never in captured logs, exceptions, served files, or cache keys | parallel |
 | CDSE live | With `CDSE_USERNAME` and `CDSE_PASSWORD` from `.env`: login, one ranged read of an OData `$value` (206, matching `Content-Range`, JPEG 2000 signature); marked `live` | single worker |
@@ -1237,7 +1302,7 @@ Each increment lists its test, implementation sketch, and completion check.
 | # | Increment | Test | Sketch | Done when |
 | -- | -- | -- | -- | -- |
 | P3.1 | `query.py` | Canonicalization, path parsing, item-search parsing | Immutable `Query` | Both forms produce equal keys |
-| P3.2 | `resultset.py` | Mock cursor backend | §5 | All result-set tests pass |
+| P3.2 | `resultset.py` and page directories | Mock cursor backend | §5, §5.6 | All result-set and page-directory tests pass |
 | P3.3 | Query directories in `paths.py` and `nodes.py` | Query segments at root, provider, and collection level; nesting; inheritance (§6.5) | §6.2, §6.5 | Symlink and inheritance tests pass; `results.tsv` order matches server order |
 | P3.4 | `search.py`, `mkdir`/`rmdir`, and write callbacks | Mount test with shell and Python writes | §6.2 listing, §6.3 | Registered directories listed with the typed alias; re-write works; invalid JSON reported in `status.json`; `ENOSPC` above `max_query_dirs` |
 
@@ -1259,3 +1324,4 @@ Each increment lists its test, implementation sketch, and completion check.
 | Q7 | Default values (limits, TTLs, timeouts, block size). | P4.3 | Measurement |
 | Q11 | MET Norway NBS collection IDs are UUIDs. Should a trusted rule name collection directories from another field, such as the title (`S2A-MSI-L2A`)? | P2.6 | User decision |
 | Q12 | `usgs_astrogeology` items are on the Moon, Mars, and other bodies. A root-level `bbox` would match them with Earth coordinates. Exclude non-Earth items from `bbox` and `intersects` filters by default, or leave it to the user? | P3.3 | User decision |
+| Q13 | The Copernicus Data Space `Product` asset is a zip that the server assembles per request; it cannot be read by range (§8.2), so a read spools the whole zip. Should stacfs also show the unpacked SAFE tree, for example from the OData `Nodes` listing of the product, or hide `Product.zip` by default? The band and metadata files are already separate assets. | P2.6 | User decision; then a probe of `Products(…)/Nodes` |

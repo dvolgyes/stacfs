@@ -129,7 +129,7 @@ Dependency rules:
 ├── .stac/
 │   ├── config.json            resolved config, secrets redacted (§9.5)
 │   ├── providers.json         providers, their source and kind, connection status
-│   ├── help.md                path grammar, query keys, shell quoting, write rules
+│   ├── help.md                path grammar, query keys, shell quoting, write rules, paging, duplicates across providers
 │   └── errors.log             last N errors (D12)
 ├── ?q=EXPR/                   query directory over all providers (§6)
 └── {provider}/                built-in or mapped provider (§3.1)
@@ -436,6 +436,8 @@ Without `sortby`, results are concatenated in provider-name order.
 `limit` applies to the total.
 A provider that fails makes the state `partial`; `status.json` lists the failure per provider.
 Results from different providers are not deduplicated.
+One acquisition can appear under several providers with different item IDs, for example Planetary Computer `S2B_MSIL2A_20260614T101559_R065_T33UUU_20260614T122401` and Copernicus Data Space `S2B_MSIL2A_20260614T101559_N0512_R065_T33UUU_20260614T122401` (the processing baseline `N0512` is only in the second).
+`help.md` says this, and recommends `collections=` or a provider-scope query when one copy is enough.
 
 ---
 
@@ -636,8 +638,10 @@ A data file is a byte-exact proxy of the remote object.
 A FUSE `read(offset, size)` maps to a ranged read of the same bytes.
 stacfs does not parse TIFF structure: GDAL issues its own reads for headers, IFDs, and tiles.
 
-`ext` comes from the suffix of the href's URL path (query string ignored).
-If there is no suffix, `ext` comes from the MIME map in `constants.py`, else `bin`.
+`ext` comes from the suffix of the URL path of the asset's primary `href` (query string ignored).
+If there is no suffix, `ext` comes from the asset's `type` through the MIME map in `constants.py`, else `bin`.
+The name never comes from an alternate href, also when the bytes are read from one: a Copernicus Data Space OData alternate ends in `…/$value` (D30), while its primary `s3://…/B04_10m.jp2` gives `B04_10m.jp2`.
+A primary href that the URL policy removes still gives the name.
 
 **Default name.**
 `{key}.{ext}`; when the key already ends with `.{ext}` (case-insensitive), the name is the key.
@@ -688,6 +692,9 @@ Response validation (D22), on every read:
 - A 206 is accepted only when `Content-Range` is present and starts at the requested offset.
   The body must hold exactly `min(offset + length, total) - offset` bytes; a short body is an error, not a short read.
 - A 200 to a Range request means the server ignores Range: the strategy becomes `spool`.
+- A 416 to a Range request inside the known size, without `Content-Range: bytes */{size}`, means the server refuses ranges for this object: stacfs sends one request without Range, and the strategy becomes `spool`.
+  A 416 with that header is a read past the end, and an error.
+  Observed 2026-12-05: the Copernicus Data Space `Product` asset (a zip that the server assembles per request) answers every Range request with 416 and code `DAT-ZIP-116`, "Range requests are not supported for multi-object downloads"; a GET without Range answers 200 with `Content-Length` (67 086 418 bytes for one item).
   When the declared length is above the limit (`max_spool_bytes`; current code: `max_full_bytes`, 256 MiB, held in memory), the read fails before the body is read.
   A body without a declared length stops at the limit.
 - Any status other than 200, 203, or 206 is an error, also when the body is not empty (Digital Earth Australia answers a bot challenge with 202 and an empty body).
@@ -1146,7 +1153,7 @@ These parts are superseded:
 | Symlinks | For every scope and query depth: `posixpath.normpath(join(dirname(link), target))` equals the canonical path | parallel |
 | Projection | Fixture objects → expected entries; reserved-name collisions; redaction | parallel |
 | Assets | Mock range server: byte-exact reads, 200-instead-of-206 → spool, size order, single-flight | parallel |
-| Response validation (regression, D22) | Fake servers for each row of §19.1: 206 with wrong offset, missing `Content-Range`, short or truncated body; 200 above the size limit, declared and undeclared; cross-origin redirect to an HTML login page; same-origin HTML accepted as data; 202 bot challenge; zero-length and negative ranges | parallel |
+| Response validation (regression, D22) | Fake servers for each row of §19.1: 206 with wrong offset, missing `Content-Range`, short or truncated body; 200 above the size limit, declared and undeclared; 416 without `Content-Range` → one request without Range, then spool; 416 with `bytes */{size}` → error; cross-origin redirect to an HTML login page; same-origin HTML accepted as data; 202 bot challenge; zero-length and negative ranges | parallel |
 | Retries (regression) | 429 with `Retry-After` in seconds, as a past date, and above the limit; exponential backoff; last status reported after the final attempt; no retry for 400, 401, 403, 404, 409, 501; connection errors retried | parallel |
 | Anonymous S3 (regression) | Fake S3: region probed once per bucket; regional virtual-host URL; path style for dotted buckets; key encoded exactly once; configured credentials sign with their own region; invalid bucket names, ports, user info, empty keys, and malformed region headers refused before any request | parallel |
 | Provider API quirks (regression) | Collections paged by `next`, foreign `next` and cycles stop; landing 404 retried with slash; items 501 → empty; HTML or non-object JSON → named error | parallel |

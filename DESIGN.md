@@ -45,9 +45,11 @@ Decision states used in this document:
 | D26 | Every STAC document is normalized when loaded: each href becomes absolute. A local file can be the root of a `--map` provider, but no href can refer to a local file; such hrefs are removed. | DECIDED | §9.3 |
 | D27 | Asset data files are named after the asset, `{key}.{ext}` (for example `B04.tif`), directly in the item directory. Trusted rename rules (built-in per provider, or in the config) can change the name. | DECIDED (rule format ADOPTED) | §8.1 |
 | D28 | Above the item level, a filter selects collections only by `collections` and by the collection extent (`bbox`, `datetime`). Property filters, `ids`, and CQL2 apply to items only. | DECIDED (listing a provider then needs no search per collection) | §6.5 |
-| D29 | Built-in providers: `ms_planetary_computer`, `earth_search`, `copernicus_dataspace`, `nasa_maap`, `usgs_astrogeology`, `met_nbs`. Besides the two the owner named, a provider is built in only when its data passes an anonymous read test. | DECIDED (selection); ADOPTED (names and flags) | §3.1, §19.1 |
+| D29 | Built-in providers: `ms_planetary_computer`, `earth_search`, `copernicus_dataspace`, `nasa_maap`, `met_nbs`. Besides the two the owner named, a provider is built in only when its data passes an anonymous read test. No extraterrestrial sources are built in, so `usgs_astrogeology` is removed although it passed. | DECIDED (selection, no extraterrestrial sources); ADOPTED (names and flags) | §3.1, §19.1 |
 | D30 | Copernicus Data Space login: username and password from `--cdse-user` / `--cdse-pass`, the environment (`CDSE_USERNAME`, `CDSE_PASSWORD`), `.env.local`, or `.env`, in this order. stacfs gets an OpenID Connect token and reads data through the HTTPS OData alternate. Credentials and tokens are never logged. | DECIDED (sources, no logging); ADOPTED (token handling, data href) | §9.2 |
-| D31 | Every directory that lists items is paged: it lists page 1, a link `@next`, and a directory `@page/` with one directory per page. Page `n` is reached by walking server `next` links (D20). `@page/` lists every page when the exact count is known and the page count is small; otherwise it lists the reached pages and one more. | DECIDED (paging in the namespace, `@next`, numbered pages when the count is known); ADOPTED (names `@page` and `@prev`, limits, listing rule) | §5.6 |
+| D31 | Every directory that lists items is paged: it lists page 1, a link `@next`, and a directory `@page/` with one directory per page. Page `n` is reached by walking server `next` links (D20). `@page/` lists every page when the exact count is known and the page count is at most 9999; otherwise it lists the reached pages and one more. Page names have exactly 4 digits (`0001` to `9999`), without aliases. One lookup walks at most 100 pages. | DECIDED (paging in the namespace, `@next`, numbered pages when the count is known, 4-digit names, walk limit 100, listing limit 9999); ADOPTED (names `@page` and `@prev`, listing rule) | §5.6 |
+| D32 | The Copernicus Data Space product is shown unpacked: `{id}/Product/` holds the SAFE tree from the OData `Nodes` listing, and `Product.zip` is not listed when the tree is available. | DECIDED (unpacked tree by default, zip only when the tree is missing); ADOPTED (directory name, availability by href form) | §8.7 |
+| D33 | MET Norway NBS collection directories are named after the collection title (`S2A-MSI-L2A`) instead of the UUID collection ID, by a trusted rule in the built-in record. | DECIDED (title names); ADOPTED (UUID fallback, `collections=` accepts both) | §3.1 |
 
 ---
 
@@ -144,12 +146,13 @@ Dependency rules:
         ├── assets/{key}/      collection assets, same files as item assets
         ├── queryables.json    API only, when offered
         ├── ?q=EXPR/           query directory over this collection
-        ├── @next              -> @page/2, when there is a second page (§5.6)
-        ├── @page/{n}/         page directories with symlinks to items (§5.6)
+        ├── @next              -> @page/0002, when there is a second page (§5.6)
+        ├── @page/{nnnn}/      page directories 0001–9999 with symlinks to items (§5.6)
         └── {id}/              canonical item directory (§4.3); page 1 is listed here
             ├── item.json      full object; projection files (§7)
             ├── properties/{key}
             ├── {name}.{ext}   asset data, for example B04.tif (§8.1)
+            ├── Product/       unpacked product tree, by provider rule (§8.7)
             ├── assets/{key}/
             │   ├── asset.json
             │   ├── href       redacted (§8.6)
@@ -188,7 +191,7 @@ Example: Sentinel-2 items over Berlin with less than 20 % cloud cover.
 Removed relative to the previous revision (D24, D25):
 `collections/`, `items/`, `q/…`, `search/{name}/`, and `query.json` (replaced by `filter.json`).
 Removed relative to `stacfs.md`:
-`.catalog/` (its files move to `{provider}/`), `items/page_N/` (replaced by `@page/{n}/`, D31), `items/.pagination/`, `browse/` (D16), `.warning` sibling files (replaced by `access`), and `search_schema.json` (§6.4).
+`.catalog/` (its files move to `{provider}/`), `items/page_N/` (replaced by `@page/{nnnn}/`, D31), `items/.pagination/`, `browse/` (D16), `.warning` sibling files (replaced by `access`), and `search_schema.json` (§6.4).
 
 ### 3.1 Providers (D23)
 
@@ -204,15 +207,25 @@ Providers come from three sources:
    | -- | -- | -- | -- | -- |
    | `ms_planetary_computer` | `--provider-mpc` / `--no-provider-mpc` | `https://planetarycomputer.microsoft.com/api/stac/v1` | Anonymous SAS token per storage container (D21); subscription key optional | `{key}.{ext}` |
    | `earth_search` | `--provider-earth-search` / `--no-provider-earth-search` | `https://earth-search.aws.element84.com/v1` | None; anonymous S3 in `us-west-2`. `naip` and `landsat-c2-l2` are requester-pays and need AWS credentials. | `{key}.{ext}` |
-   | `copernicus_dataspace` | `--provider-cdse` / `--no-provider-cdse` | `https://stac.dataspace.copernicus.eu/v1` | Catalog and search anonymous; data needs a CDSE account (free registration): login with `--cdse-user` / `--cdse-pass` or `CDSE_USERNAME` / `CDSE_PASSWORD` (D30, §9.2) | `{key}.{ext}` (keys are already `B04_10m`) |
+   | `copernicus_dataspace` | `--provider-cdse` / `--no-provider-cdse` | `https://stac.dataspace.copernicus.eu/v1` | Catalog and search anonymous; data needs a CDSE account (free registration): login with `--cdse-user` / `--cdse-pass` or `CDSE_USERNAME` / `CDSE_PASSWORD` (D30, §9.2) | `{key}.{ext}` (keys are already `B04_10m`); rule: `Product` → unpacked tree `Product/` (D32, §8.7) |
    | `nasa_maap` | `--provider-maap` / `--no-provider-maap` | `https://stac.maap-project.org` | None; anonymous S3 | `{key}.{ext}` |
-   | `usgs_astrogeology` | `--provider-astrogeology` / `--no-provider-astrogeology` | `https://stac.astrogeology.usgs.gov/api` | None; anonymous HTTPS on S3 | `{key}.{ext}` |
-   | `met_nbs` | `--provider-nbs` / `--no-provider-nbs` | `https://nbs.csw.met.no/stac` | None; anonymous HTTPS | Rule: key `WWW:DOWNLOAD-1.0-http--download` → `product.{ext}` |
+   | `met_nbs` | `--provider-nbs` / `--no-provider-nbs` | `https://nbs.csw.met.no/stac` | None; anonymous HTTPS | Rule: key `WWW:DOWNLOAD-1.0-http--download` → `product.{ext}`; collection directories named by title (D33) |
 
    Selection (D29): the owner chose Earth Search and Copernicus Data Space, and asked for further NASA, USGS, and Norwegian providers only when their data is readable without an account.
    Each of the further providers passed an anonymous 16-byte range read on 2026-12-05 (§19.1).
    Copernicus Data Space fails that test; it is built in by the owner's choice, and its data reads need the login of D30.
    Rejected after the same test: NASA VEDA (`s3://veda-data-store` answers 403 without credentials), NASA CMR-STAC (Earthdata Login), USGS LandsatLook (login or requester-pays), ESA MAAP (`catalog.maap.eo.esa.int` answers 415 for item requests).
+   USGS Astrogeology (`https://stac.astrogeology.usgs.gov/api`) passed, but the owner excluded extraterrestrial sources for now; `--map` can still mount it.
+   No USGS provider is therefore built in; USGS Landsat on Earth Search (`landsat-c2-l2`) is requester-pays.
+
+   **Collection names of `met_nbs` (D33).**
+   NBS collection IDs are UUIDs (`1765043e-0a90-53e1-b0ca-931e3dee10db`); their titles are product types (`S2A-MSI-L2A`).
+   The built-in record names each collection directory after the collection `title`.
+   A title that is not unique among the provider's collections, or that does not match `[A-Za-z0-9][A-Za-z0-9._-]{0,127}`, is not used: that collection keeps its encoded ID as its name, and the error log names it.
+   Server requests use the collection ID; `collection.json` keeps it.
+   `collections=` in a query accepts the directory name and the ID.
+   A path lookup accepts only the directory name.
+   Observed 2026-12-05: all 122 NBS titles are unique and match the pattern.
    A Planetary Computer collection that advertises `msft:requires_account` counts as account-protected only when a read with an anonymous token fails (observed 2026-12-05: `sentinel-1-rtc` advertises it, and an anonymous token reads its data).
 
 2. **Mapped providers:** `--map NAME=TARGET`, repeatable.
@@ -316,7 +329,7 @@ On a name conflict, the earlier kind in this order wins:
 | -- | -- |
 | Provider | fixed files (`catalog.json`, `conformance.txt`, `queryables.json`), then collection IDs |
 | Collection | fixed entries (`collection.json`, `summaries`, `assets`, `queryables.json`, `@next`, `@page`), then projected keys, then item IDs |
-| Item | fixed entries (`item.json`, `properties`, `assets`, `vrt`), then asset data files, then projected keys |
+| Item | fixed entries (`item.json`, `properties`, `assets`, `vrt`), then asset data files and product trees (§8.7), then projected keys |
 | Query directory | `filter.json`, result-set files, `@next`, and `@page`, then nested query directories, then children |
 
 A projected key that loses stays readable in the full JSON file.
@@ -343,7 +356,7 @@ Examples:
 
 A collection directory resolves any item ID on lookup.
 Its listing shows page 1 of the collection's default result set (§5), after its metadata entries, then `@next` and `@page/`.
-Later pages are in `@page/{n}/` (§5.6).
+Later pages are in `@page/{nnnn}/` (§5.6).
 
 By-ID resolution:
 
@@ -454,25 +467,27 @@ Every directory that lists items is paged: the collection directory, a filtered 
 ```
 {coll}/                          or  …/?q=…/{p}/{coll}/   or  {coll}/?q=…/
 ├── … page 1: canonical item directories in {coll}/, symlinks elsewhere (§4.3)
-├── @next -> @page/2             when page 1 has a `next` link
+├── @next -> @page/0002          when page 1 has a `next` link
 └── @page/
-    ├── 1/  2/  3/  …            listed by the rule below
-    └── {n}/
+    ├── 0001/  0002/  0003/  …   listed by the rule below
+    └── {nnnn}/
         ├── {id} -> …            symlinks to canonical item directories (§4.3)
-        ├── @next -> ../{n+1}    when page n has a `next` link
-        └── @prev -> ../{n-1}    when n > 1
+        ├── @next -> ../{n+1}    when page n has a `next` link and n < 9999, 4 digits
+        └── @prev -> ../{n-1}    when n > 1, 4 digits
 ```
 
-Example: `/{p}/{coll}/@page/7/{id}` links to `../../{id}`, which the collection directory resolves by ID (§4.3).
+Example: `/{p}/{coll}/@page/0007/{id}` links to `../../{id}`, which the collection directory resolves by ID (§4.3).
 
 **Pages.**
 
 - A page is one server response, requested with `limit=page_size`.
   A server can return fewer items than requested; the page then holds fewer.
   For static providers, a page is a slice of `page_size` items in traversal order.
-- `@page/1/` holds the same items as the directory's own listing.
-- Page names are decimal integers from 1, without leading zeros; `@page/01` and `@page/0` resolve to `ENOENT`.
-  `ls` sorts them as text; `ls -v` sorts them as numbers, and `help.md` says so.
+- `@page/0001/` holds the same items as the directory's own listing.
+- Page names are exactly 4 decimal digits, from `0001` to `9999`, so `ls` sorts them in page order.
+  No other spelling resolves: `@page/1`, `@page/01`, `@page/00001`, and `@page/0000` resolve to `ENOENT`; there are no aliases or links to other spellings.
+- A result set has at most 9999 pages.
+  When page 9999 has a `next` link, the result set ends there: page 9999 has no `@next`, the state is `partial` (§5.1), and `status.json` says that the page limit was reached and recommends a narrower query.
 - A page with no items ends the result set, also when it has a `next` link.
 - `limit=N` (§5.1) ends the result set after `N` items; the last page is cut there.
 
@@ -481,7 +496,9 @@ Example: `/{p}/{coll}/@page/7/{id}` links to `../../{id}`, which the collection 
 - Pages are reached only through server `next` links (D20).
   The result set keeps the `next` link of every page it reached, so a reached page costs at most one request after its items leave the cache, and `@next` from a reached page costs one request.
 - A lookup of a page after the last reached page walks forward from there.
-  One lookup makes at most `max_page_walk` (default 20) requests.
+  One lookup makes at most `max_page_walk` (default 100) requests.
+  Measured 2026-12-05 at 100 items per page: about 0.4 s per page on Planetary Computer and about 2 s per page on Copernicus Data Space and Earth Search, so a 100-page walk takes about 40 s to 200 s, and the walking `ls` or `cd` blocks for that time.
+  The kernel sets no FUSE request timeout on the development machine (`/proc/sys/fs/fuse/default_request_timeout` and `max_request_timeout` are 0); a caller's own timeout, such as an agent tool limit, can end the command first.
   When the target is further, the lookup fails with `EIO`, the error log names the furthest reached page, and the reached pages stay.
   A repeated lookup continues from there.
   `help.md` recommends `@next` or a narrower query instead of a jump.
@@ -489,13 +506,13 @@ Example: `/{p}/{coll}/@page/7/{id}` links to `../../{id}`, which the collection 
 
 **Listing `@page/`.**
 
-1. When the count is exact (`numberMatched`, §5.3) and the page count is at most `max_listed_pages` (default 1000): pages `1` to `ceil(min(count, limit) / s)`, without fetching them.
+1. When the count is exact (`numberMatched`, §5.3) and the page count is at most `max_listed_pages` (default and maximum 9999, the 4-digit limit): pages `0001` to `ceil(min(count, limit) / s)`, without fetching them.
    `s` is `page_size`, or the item count of page 1 when page 1 holds fewer than `page_size` items and has a `next` link (the server caps the page size).
 2. Otherwise: the reached pages, and the next page when the last reached page has a `next` link.
    An estimated or unknown count uses this rule.
 
 Observed on 2026-12-05: Planetary Computer and Copernicus Data Space return no `numberMatched` for item lists or searches, so their pages are listed by rule 2.
-Earth Search, USGS Astrogeology, and MET Norway NBS return it; Earth Search `sentinel-2-l2a` has 52 355 481 items, which is more than `max_listed_pages` pages, so a narrower query is listed by rule 1 and the whole collection by rule 2.
+Earth Search and MET Norway NBS return it; Earth Search `sentinel-2-l2a` has 52 355 481 items, which is more than `max_listed_pages` pages, so a narrower query is listed by rule 1 and the whole collection by rule 2.
 
 **Consistency.**
 The pages belong to one result-set snapshot (§5.1).
@@ -753,6 +770,8 @@ Detection happens on the first read and is cached per URL.
 Response validation (D22), on every read:
 
 - Range requests send `Accept-Encoding: identity`, so offsets refer to the stored bytes.
+- Range requests use closed ranges (`bytes=a-b`) only; the size comes from `Content-Range` or `size` (§8.3).
+  MET Norway NBS answers 400 to a suffix range (`bytes=-65536`) and 206 to the equal closed range (observed 2026-12-05).
 - A 206 is accepted only when `Content-Range` is present and starts at the requested offset.
   The body must hold exactly `min(offset + length, total) - offset` bytes; a short body is an error, not a short read.
 - A 200 to a Range request means the server ignores Range: the strategy becomes `spool`.
@@ -816,7 +835,44 @@ This covers the `href` file and every `href` field in served JSON (`links`, `ass
 Fetches use the original href.
 Redacted hrefs serve provenance only; the agent reads data through the asset data files and `vrt/`.
 
-### 8.7 Not provided
+### 8.7 Unpacked product trees (D32)
+
+A trusted rule in a built-in provider record can show the contents of a packed product as a directory.
+Catalog data cannot create or change such a rule.
+The only rule is in the `copernicus_dataspace` record (§3.1), for the asset `Product`:
+
+```
+{id}/
+├── Product/                         unpacked product
+│   └── S2C_MSIL2A_….SAFE/
+│       ├── manifest.safe
+│       ├── MTD_MSIL2A.xml
+│       ├── GRANULE/…/IMG_DATA/R10m/T55QDV_…_B04_10m.jp2
+│       └── …                        HTML/, DATASTRIP/, QI_DATA/, …
+├── B04_10m.jp2  …                   asset data files as before (§8.1)
+└── assets/Product/data.zip          the zip, still readable (§8.1)
+```
+
+- **Availability.** The rule applies when the `Product` href, after normalization, has the origin `https://download.dataspace.copernicus.eu` and the path `/odata/v1/Products({uuid})/$value`, with a lowercase UUID.
+  Then the item directory lists `Product/` and does not list `Product.zip`.
+  Any other href form gives no tree, and `Product.zip` is listed as usual.
+  The decision uses the href only, so listing an item directory costs no request.
+- **Listing.** A tree directory at path `n1/…/nk` is listed with `GET https://download.dataspace.copernicus.eu/odata/v1/Products({uuid})/Nodes(n1)/…/Nodes(nk)/Nodes`, one request when the directory is first looked up or listed.
+  The listing needs no login, and stacfs sends no token with it.
+  The JSON key `result` holds the entries; an entry with `ChildrenNumber` above 0 is a directory, and other entries are files of size `ContentLength`.
+  Listings are cached like catalog documents.
+- **Names.** Node names are untrusted catalog data.
+  A name that does not match `[A-Za-z0-9][A-Za-z0-9._-]{0,254}` is not listed, and the error log names the item; so a node name never needs encoding in the file name or in the OData key.
+  Request URLs are built only from listed names, never from a name in a lookup.
+- **Reads.** A file reads `…/Nodes(n1)/…/Nodes(nk)/$value` with the bearer token of D30 on the download origin, and ranged reads (§8.2).
+  The asset alternates of D30 have the same form and answer 206 (§19.1).
+- **Failure.** When a tree listing fails, the lookup fails with `EIO`, and the error log names `assets/Product/data.zip` as the remaining path to the bytes.
+  Reading the zip spools all of it (§8.2).
+
+Observed 2026-12-05 on one Sentinel-2 L2A product: the tree has 14 directories and 95 files and needs 14 listing requests (0.7 s); the STAC item has 47 assets.
+The 67 086 418-byte zip of the same product holds the same 95 files with equal names and sizes (contents not compared), so for this product the zip holds no information that the tree lacks (D32).
+
+### 8.8 Not provided
 
 Pre-signed URLs, `/vsicurl/` paths, and credentials in the agent's environment are not provided (D2).
 Adding them later is additive and would need a new decision.
@@ -1167,7 +1223,7 @@ Expected impact, to be confirmed by a code audit:
 
 | Module | Expected change |
 | -- | -- |
-| `paths.py`, `nodes.py` | Rewrite: new grammar (`@page/{n}` and `@next` instead of `page_N`; no `collections/` or `items/`), query segments, views, written filters, computed symlinks. |
+| `paths.py`, `nodes.py` | Rewrite: new grammar (`@page/{nnnn}` and `@next` instead of `page_N`; no `collections/` or `items/`), query segments, views, written filters, computed symlinks. |
 | `materialize.py` | Replaced by `project.py` (generic projection, href redaction). |
 | `cog.py` | Becomes `assets.py`: add `spool` strategy, size order, single-flight. |
 | `config.py`, `auth.py` | New `credentials` list mapped to fsspec `storage_options`; remove per-catalog `auth`, `read_only`, `follow_next_automatically`, `page_size`, and the custom SigV4 and SAS signing. |
@@ -1224,10 +1280,12 @@ These parts are superseded:
 | VRT | Generated VRT opens in GDAL; pixel equality against direct reads of a local fixture COG | parallel |
 | Policy and credentials | Catalog href to `file:///etc/passwd` from an HTTP catalog or a local root → refused; `169.254.169.254` → refused; credential absent on other origins and on cross-origin redirects; redaction in `config.json`, hrefs, logs | parallel |
 | Paging (regression, every backend) | Mock server whose pages differ and that ignores `page=`: page 1 differs from page 0; no request contains `page=`; relative `next` resolved; end of links → end of result set; cross-origin, scheme-downgrade, and protocol-relative `next` links not followed; cycle stops; concurrent readers get the correct pages | parallel |
-| Page directories (D31) | Mock cursor server with and without `numberMatched`: `@page/1` equals the directory listing; `@next` and `@prev` targets; page `n` after page `n-1` costs one request; a jump above `max_page_walk` → `EIO`, a repeat continues; after the last page → `ENOENT`; `01` and `0` → `ENOENT`; listing by rule 1 (exact count, server-capped page size, `limit`) and rule 2 (unknown or estimated count, more than `max_listed_pages`); empty page with `next` ends; expiry restarts on page access; symlink targets from root, provider, and collection query scopes; item ID `@page` encoded to `%40page` | parallel |
+| Page directories (D31) | Mock cursor server with and without `numberMatched`: `@page/0001` equals the directory listing; `@next` and `@prev` targets with 4-digit names; page `n` after page `n-1` costs one request; a jump above `max_page_walk` → `EIO`, a repeat continues; after the last page → `ENOENT`; `1`, `01`, `00001`, and `0000` → `ENOENT`; page 9999 with a `next` link → no `@next`, state `partial`; listing by rule 1 (exact count, server-capped page size, `limit`) and rule 2 (unknown or estimated count, more than `max_listed_pages`); empty page with `next` ends; expiry restarts on page access; symlink targets from root, provider, and collection query scopes; item ID `@page` encoded to `%40page` | parallel |
 | Token credentials (regression) | Fake token endpoint: blob URL signed, existing query kept, token reused per container and refreshed before expiry, subscription key only on the token request, look-alike hosts (`….blob.core.windows.net.evil.example`), `http`, invalid container names, and already-signed URLs not signed; malformed token response → error; no `sig` in exception text | parallel |
 | CDSE login (D30) | Fake identity server and download host: source precedence (CLI over environment over `.env.local` over `.env`, per value); only one value → mount error naming it; `.env` never sourced, other names not exported; refresh before expiry, password grant after refresh expiry; `invalid_grant` disables the login without a retry; 401 on data → one new token and one retry; bearer only on the download origin, not on a redirect to another origin; sentinel username, password, and tokens never in captured logs, exceptions, served files, or cache keys | parallel |
-| CDSE live | With `CDSE_USERNAME` and `CDSE_PASSWORD` from `.env`: login, one ranged read of an OData `$value` (206, matching `Content-Range`, JPEG 2000 signature); marked `live` | single worker |
+| CDSE product tree (D32) | Fake OData `Nodes` server: `Product/` listed and `Product.zip` not listed when the `Product` href has the accepted form; any other href form (other origin, `http`, no UUID, extra path) → no tree and `Product.zip` listed; one listing request per directory, none before lookup; entries with `ChildrenNumber` 0 are files with size `ContentLength`; node names outside the name pattern skipped and logged; names never decoded into a request path from the agent's input alone (lookup of an unlisted name → `ENOENT`); listing failure → `EIO` naming `assets/Product/data.zip`; file reads go to `…/$value` with ranges and the bearer token only on the download origin; listing requests carry no token | parallel |
+| NBS collection names (D33) | Fake NBS collections: unique valid titles become directory names; duplicate titles and titles outside the pattern keep the encoded ID and are logged; server requests use the ID; `collections=` accepts title and ID; path lookup by ID → `ENOENT` when a title is used | parallel |
+| CDSE live | With `CDSE_USERNAME` and `CDSE_PASSWORD` from `.env`: login, one ranged read of an OData `$value` (206, matching `Content-Range`, JPEG 2000 signature); one `Product/` listing without token; marked `live` | single worker |
 | `StacFS` callbacks | Direct calls without a mount | parallel |
 | Mount | Real mount: `ls`, `cat`, `readlink`, `mkdir` of a query directory lists it with the typed alias, `echo … > filter.json` twice, Python write, rename refused, `find -L` over a result set; quoted query paths from bash and zsh | single worker |
 | Real catalogs | Every provider of §19.1: landing or collection JSON, at most two pages of two items (page 1 ≠ page 0), one range read of at most 16 bytes checked against the TIFF or Parquet magic; credential-protected providers must fail with a clear error. `tests/test_live_providers.py`, marked `live`, skipped unless `--live` | single worker (`-n 0`) |
@@ -1259,14 +1317,17 @@ Re-check a row when its live test fails; providers change.
 | NASA CMR-STAC | API | HTTPS needs Earthdata Login | 401 | Collections paged |
 | Copernicus Data Space (ESA) | API | `s3://eodata` on CDSE S3; HTTPS OData alternate needs an OIDC token | S3 403 `InvalidAccessKeyId`, OData 401 without credentials; OData 206 with a login token | 429 under load; collections paged (443); S3 endpoint is not AWS (§9.6) |
 | NASA MAAP | API | `s3://nasa-maap-data-store` (public); some hrefs on other hosts | 206 | Some assets answer 404 |
-| USGS Astrogeology | API | HTTPS on public S3 | 206 | Planetary bodies (Moon, Mars, …); coordinates are not on Earth |
-| MET Norway NBS | API | HTTPS zip (SAFE) and OPeNDAP | 206 for zip; 400 for OPeNDAP | Collection IDs are UUIDs; titles are product types (`S2A-MSI-L2A`) |
+| USGS Astrogeology | API | HTTPS on public S3 | 206 | Planetary bodies (Moon, Mars, …); coordinates are not on Earth. Not built in: no extraterrestrial sources (D29) |
+| MET Norway NBS | API | HTTPS zip (SAFE) and netCDF on `nbstds.met.no`; OPeNDAP | 206 for zip and netCDF, without login or redirect; 400 for OPeNDAP | Collection IDs are UUIDs; titles are product types (`S2A-MSI-L2A`, D33). A suffix range (`bytes=-65536`) answers 400; closed ranges answer 206 |
 | NASA VEDA | API | `s3://veda-data-store` | 403 (regional endpoint) | Not free for byte reads; rendered tiles only |
 
 Copernicus Data Space limits each user to 4 connections and 20 MB/s.
 With a login token, its OData `$value` answers 206 to range requests without a redirect (D30).
 Measured on 2026-12-05 on one 7048503-byte `B04_10m` file: closed, open-ended (`bytes=N-`), and suffix (`bytes=-16`) ranges answer 206 with a correct `Content-Range`; a range past the end answers 416 with `bytes */7048503`; a 32-byte read at offset 500000 equals the same slice of a 1 MiB read.
 Range support of its S3 service is not yet measured, because it needs S3 keys.
+
+MET Norway NBS, measured on 2026-12-05 on one item from each of 13 collections (every ninth of 122, from Sentinel-1, -2, -3, and -5P): an anonymous 16-byte read answered 206 with `Content-Range` from `nbstds.met.no`, without a login or a redirect; the data are zip files and netCDF files (HDF5 signature).
+The zip of one `S2A-MSI-L2A` product (903 442 735 bytes) has a central directory that closed ranges can read: 109 entries, all deflate-compressed, 68 of them JPEG 2000 files.
 The current static backend lists only the root's direct children and does not cache documents, so Overture and LINES are covered only at fetch level until the static backend of §14 exists.
 
 ---
@@ -1292,7 +1353,7 @@ Each increment lists its test, implementation sketch, and completion check.
 | -- | -- | -- | -- | -- |
 | P2.1 | `backends/` | Mock API and static fixture: root, collections, item by ID, first page | `Backend` protocol | Both backends pass the same contract tests |
 | P2.2 | `project.py` | Projection fixtures | Generic rule (§7) | Expected entries; hrefs redacted |
-| P2.3 | `assets.py` | Range, spool, size | §8 | Byte-exact against fixture |
+| P2.3 | `assets.py` | Range, spool, size; product tree with a fake `Nodes` server | §8, §8.7 | Byte-exact against fixture; product-tree tests pass |
 | P2.4 | `nodes.py` | `Location` → node with mock backends | Dispatch table | Children and bytes match fixtures |
 | P2.5 | `filesystem.py` read callbacks | Direct calls | resolve → node → dispatch | `ls`/`cat` semantics without mount |
 | P2.6 | `cli.py` mount | Real mount; check that kernel options reach libfuse | `ro=False`, `use_ino=True`, options, `--map`, provider flags | Planetary Computer: `ls /ms_planetary_computer`, `cat {coll}/{id}/properties/eo:cloud_cover`, rasterio window read on `{coll}/{id}/B04.tif` |
@@ -1322,6 +1383,4 @@ Each increment lists its test, implementation sketch, and completion check.
 | -- | -- | -- | -- |
 | Q4 | Can the URL policy check the connected address under fsspec, for each protocol? | P1.5 | Prototype (§9.4 check 2) |
 | Q7 | Default values (limits, TTLs, timeouts, block size). | P4.3 | Measurement |
-| Q11 | MET Norway NBS collection IDs are UUIDs. Should a trusted rule name collection directories from another field, such as the title (`S2A-MSI-L2A`)? | P2.6 | User decision |
-| Q12 | `usgs_astrogeology` items are on the Moon, Mars, and other bodies. A root-level `bbox` would match them with Earth coordinates. Exclude non-Earth items from `bbox` and `intersects` filters by default, or leave it to the user? | P3.3 | User decision |
-| Q13 | The Copernicus Data Space `Product` asset is a zip that the server assembles per request; it cannot be read by range (§8.2), so a read spools the whole zip. Should stacfs also show the unpacked SAFE tree, for example from the OData `Nodes` listing of the product, or hide `Product.zip` by default? The band and metadata files are already separate assets. | P2.6 | User decision; then a probe of `Products(…)/Nodes` |
+| Q14 | Should MET Norway NBS products (zip files) also be shown unpacked, as D32 does for Copernicus Data Space? The zip central directory can be read by range, but the members are deflate-compressed (§19.1), so a read inside a member decompresses it from the member start; random access to a large JPEG 2000 member costs up to its full size per uncached read. | P2.6 | User decision; then a probe of member sizes and read cost |

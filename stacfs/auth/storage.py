@@ -1,7 +1,7 @@
 """fsspec ``storage_options`` as a credential for object-store URLs (§9.4)."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -11,4 +11,4 @@ class Storage:
     :ivar options: The ``storage_options``; may hold secrets.
     """
 
-    options: Mapping[str, object]
+    options: Mapping[str, object] = field(repr=False)

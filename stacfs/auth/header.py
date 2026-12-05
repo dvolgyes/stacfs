@@ -1,6 +1,6 @@
 """A fixed request header as a credential (§9.2)."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from stacfs.auth.signed import Signed
 
@@ -14,7 +14,7 @@ class Header:
     """
 
     name: str
-    value: str
+    value: str = field(repr=False)
 
     def sign(self, url: str) -> Signed:
         """Add the header."""

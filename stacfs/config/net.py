@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
+MIB = 1024 * 1024
 HOSTS: Mapping[str, int] = MappingProxyType({"download.dataspace.copernicus.eu": 4})
 
 
@@ -24,6 +25,6 @@ class Net:
     retries: int = 3
     retry_after: float = 60.0
     redirects: int = 5
-    json_bytes: int = 64 * 1024 * 1024
+    json_bytes: int = 64 * MIB
     connections: int = 16
     hosts: Mapping[str, int] = field(default=HOSTS)

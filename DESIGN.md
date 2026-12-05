@@ -1136,6 +1136,7 @@ Requirements on any transport, observed on real providers (§19.1):
 - **Retries:** connection errors and HTTP 408, 429, 500, 502, 503, 504 are retried up to `max_retries` with exponential backoff.
   `Retry-After` (seconds or HTTP date) replaces the backoff; a value above `max_retry_after_seconds` (60) fails at once instead of blocking a FUSE call.
   Other statuses fail at once, with the status in the error (Copernicus Data Space answers 429 under load).
+- **Limits:** `timeout_seconds` (30) for each connect, read, and write; `max_redirects` (5) per request; `max_connections_per_host` (16), lower for named hosts such as the Copernicus Data Space download host (4).
 - **Anonymous S3:** an `s3://bucket/key` href without configured credentials is read over HTTPS from the bucket's own region.
   The region comes from the `x-amz-bucket-region` header of one HEAD request per bucket, cached for the mount (Digital Earth Africa uses the opt-in region `af-south-1`, where the global endpoint does not work).
   Bucket name and region are validated before they become part of a host name.
@@ -1144,6 +1145,8 @@ Requirements on any transport, observed on real providers (§19.1):
 ### 9.5 Secrets
 
 - `${ENV_VAR}` substitution happens at config load.
+  A variable that is not set refuses the config with the variable's name; refusals never quote a config value.
+- The repr of a credential hides its secret fields (header value, storage options, subscription key).
 - `/.stac/config.json` and logs redact auth fields, URL user info, and query-parameter values.
 - Transport errors name the URL without its query and fragment, and the failure as an HTTP status or exception type.
   They do not chain the transport exception, because its text contains the full, possibly signed, URL.

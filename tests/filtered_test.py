@@ -150,3 +150,29 @@ def test_failures(mount: Mount) -> None:
         json.loads(cat(refusing, f"{COLL}/?q=limit=2/status.json"))["state"] == "error"
     )
     assert errno(refusing, f"{COLL}/?q=limit=2/S2A_1") == EIO
+
+
+def test_listed_page_directories_resolve_without_requests(paged: Mount) -> None:
+    backend = paged.sources["cdse"].backend
+    assert isinstance(backend, Backend)
+    assert ls(paged, f"{COLL}/@page") == ["0001", "0002", "0003"]
+    before = backend.searches
+    node(paged, f"{COLL}/@page/0002")
+    node(paged, f"{COLL}/@page/0003")
+    assert backend.searches == before
+    assert ls(paged, f"{COLL}/@page/0003") == ["S2A_4", "@prev"]
+
+
+def test_unknown_count_lists_one_page_ahead_without_growing(tmp_path: Path) -> None:
+    class Unknown(Paged):
+        def search(self, query: Query, cursor: Cursor | None) -> Page | Invalid:
+            found = super().search(query, cursor)
+            assert isinstance(found, Page)
+            return replace(found, matched=None, kind="unknown")
+
+    mount = using(make(tmp_path, zips=False), Unknown())
+    assert ls(mount, f"{COLL}/@page") == ["0001", "0002"]
+    node(mount, f"{COLL}/@page/0002")
+    assert ls(mount, f"{COLL}/@page") == ["0001", "0002"]
+    assert ls(mount, f"{COLL}/@page/0002") == ["S2A_2", "S2A_3", "@next", "@prev"]
+    assert ls(mount, f"{COLL}/@page") == ["0001", "0002", "0003"]

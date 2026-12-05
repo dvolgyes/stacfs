@@ -29,7 +29,9 @@ def nested(mount: Mount, value: object, rest: tuple[str, ...]) -> Node:
         raise StacError(ENOENT, "")
     found = keys({str(k): v for k, v in value.items()}, frozenset(), mount.names)
     if not rest:
-        return Folder(lambda: list(found))
+        return Folder(
+            lambda: list(found), known=lambda: {n: Blob(d) for n, d in found.items()}
+        )
     if rest[0] not in found:
         raise StacError(ENOENT, "")
     return Blob(found[rest[0]])

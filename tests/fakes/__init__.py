@@ -65,7 +65,7 @@ COLL: Doc = {
 
 
 class Backend:
-    """A source with one collection and two items; counts its searches."""
+    """A source with two collections that share their items; counts its searches."""
 
     searches: int
 
@@ -86,10 +86,12 @@ class Backend:
         return found.get(cid)
 
     def item(self, cid: str, iid: str) -> Doc | None:
-        if cid != "a/b":
-            return None
-        found: dict[str, Doc] = {"S2A_1": ITEM, "title": ITEM | {"id": "title"}}
-        return found.get(iid)
+        found: dict[str, Doc] = {
+            "S2A_1": ITEM,
+            "title": ITEM | {"id": "title"},
+            ".hidden": {"id": ".hidden"},
+        }
+        return found.get(iid) if cid in {"a/b", "other"} else None
 
     def search(self, query: Query, cursor: Cursor | None) -> Page | Invalid:
         self.searches += 1
@@ -117,9 +119,9 @@ class Remote:
         raise AssertionError(url)
 
 
-def make(tmp_path: Path, *, zips: bool = False) -> Mount:
+def make(tmp_path: Path, *, zips: bool = False, remote: Remote | None = None) -> Mount:
     """Build a mount with providers ``cdse`` (an API) and ``nbs`` (titled folders)."""
-    remote = Remote()
+    remote = remote or Remote()
     reader = Reader(
         remote,
         Blocks.sized(1 << 20),

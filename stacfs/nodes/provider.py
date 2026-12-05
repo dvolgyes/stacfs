@@ -1,6 +1,7 @@
 """Provider directories: ``{p}/`` (§3, §3.1, D33)."""
 
 from errno import ENOENT
+from functools import cache, partial
 
 from stacfs.errors import StacError
 from stacfs.nodes.blob import Blob
@@ -29,12 +30,17 @@ def provider(mount: Mount, name: str, rest: tuple[str, ...]) -> Node:
     """
     source = mount.sources[name]
     if not rest:
+        shown = cache(partial(dirnames, mount, source))
+        files = cache(
+            lambda: {n: d for n in NAMES if (d := rootfile(source, n)) is not None}
+        )
         return Folder(
-            lambda: [
-                *(n for n in NAMES if rootfile(source, n) is not None),
-                *dirnames(mount, source).values(),
-            ],
+            lambda: [*files(), *shown().values()],
             writable=True,
+            known=lambda: {
+                **{n: Blob(d) for n, d in files().items()},
+                **{n: Folder(tuple, writable=True) for n in shown().values()},
+            },
         )
     head = rest[0]
     if head in NAMES:

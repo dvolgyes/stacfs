@@ -7,15 +7,17 @@ from stacfs.backends.doc import Doc
 from stacfs.errors import StacError
 from stacfs.nodes.asset import asset
 from stacfs.nodes.blob import Blob
-from stacfs.nodes.folder import Folder
+from stacfs.nodes.folder import Child, Folder
 from stacfs.nodes.item import item
 from stacfs.nodes.itemnames import itemnames
+from stacfs.nodes.link import Link
 from stacfs.nodes.listing import listing
 from stacfs.nodes.mount import Mount
 from stacfs.nodes.nested import nested
 from stacfs.nodes.node import Node
 from stacfs.nodes.pages import pages
 from stacfs.nodes.source import Source
+from stacfs.paths.page_name import page_name
 from stacfs.paths.reserved import NEXT, PAGES
 from stacfs.project.files import files
 from stacfs.project.levels import LEVELS
@@ -52,7 +54,11 @@ def collection(
         raise StacError(ENOENT, "")
     meta = files(doc, LEVEL, mount.names)
     if not rest:
-        return Folder(lambda: _entries(mount, source, cid, doc, meta), writable=True)
+        return Folder(
+            lambda: list(_entries(mount, source, cid, doc, meta)),
+            writable=True,
+            known=lambda: _entries(mount, source, cid, doc, meta),
+        )
     head = rest[0]
     if head == "summaries":
         return nested(mount, doc.get(head), rest[1:])
@@ -74,15 +80,28 @@ def collection(
 
 def _entries(
     mount: Mount, source: Source, cid: str, doc: Doc, meta: Mapping[str, bytes]
-) -> list[str]:
-    first = ["collection.json"]
-    first += [k for k in ("summaries", "assets") if isinstance(doc.get(k), dict)]
-    shown = [*first, *(n for n in meta if n != "collection.json")]
+) -> dict[str, Child]:
+    first: dict[str, Child] = {"collection.json": Blob(meta["collection.json"])}
+    first |= {
+        k: Folder(tuple)
+        for k in ("summaries", "assets")
+        if isinstance(doc.get(k), dict)
+    }
+    shown = first | {n: Blob(d) for n, d in meta.items() if n not in first}
     taken = LEVEL.fixed | set(shown)
     page = listing(mount, source, cid).page(1)
     ids = itemnames(mount.names, page) if page is not None else []
-    more = [NEXT] if page is not None and page.cursor is not None else []
-    return [*shown, *(i for i in ids if i not in taken), *more, PAGES]
+    more = (
+        {NEXT: Link(f"{PAGES}/{page_name(2)}")}
+        if page is not None and page.cursor is not None
+        else {}
+    )
+    return (
+        shown
+        | {i: Folder(tuple) for i in ids if i not in taken}
+        | more
+        | {PAGES: Folder(tuple)}
+    )
 
 
 def _asset(mount: Mount, source: Source, doc: Doc, rest: tuple[str, ...]) -> Node:
@@ -90,7 +109,14 @@ def _asset(mount: Mount, source: Source, doc: Doc, rest: tuple[str, ...]) -> Nod
     if not isinstance(assets, Mapping):
         raise StacError(ENOENT, "")
     if not rest:
-        return Folder(lambda: [mount.names.name(str(k)) for k in assets])
+        return Folder(
+            lambda: [mount.names.name(str(k)) for k in assets],
+            known=lambda: {
+                mount.names.name(str(k)): Folder(tuple)
+                for k, v in assets.items()
+                if isinstance(v, Mapping)
+            },
+        )
     key = mount.names.decode(rest[0])
     found = assets.get(key) if key else None
     if not isinstance(found, Mapping):

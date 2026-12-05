@@ -66,7 +66,7 @@ def collection(
         return _asset(mount, source, doc, rest[1:])
     if head in {NEXT, PAGES}:
         walk = listing(mount, source, cid)
-        return pages(mount, walk, rest, path="/" + "/".join(rest), home="")
+        return pages(mount, walk, rest, where=("/" + "/".join(rest), ""))
     if head in LEVEL.fixed or head in meta:
         if head in meta and len(rest) == 1:
             return Blob(meta[head])

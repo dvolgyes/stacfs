@@ -52,6 +52,11 @@ class Results:
         found = self._sets.find((provider, query.key()))
         return None if found is None else found[0]
 
+    def ready(self, provider: str, query: Query) -> bool:
+        """Return whether the result set exists and has reached its result files."""
+        found = self.find(provider, query)
+        return found is not None and found.ready()
+
     def keep(self, query: Query) -> int:
         """Return the number of items in the result files of ``query`` (§5.1)."""
         return min(query.limit or self.search.limit, self.search.items)

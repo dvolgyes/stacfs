@@ -1,16 +1,19 @@
 """One page directory ``@page/{nnnn}/`` and its entries (§5.6)."""
 
 from errno import ENOENT
+from functools import cache
 
 from stacfs.backends.page import Page
 from stacfs.errors import StacError
-from stacfs.nodes.folder import Folder
+from stacfs.nodes.folder import Child, Folder
 from stacfs.nodes.itemnames import itemnames
 from stacfs.nodes.link import Link
+from stacfs.nodes.links import links
 from stacfs.nodes.mount import Mount
 from stacfs.nodes.node import Node
 from stacfs.paths.page_name import page_name
 from stacfs.paths.reserved import NEXT, PREV
+from stacfs.paths.target import target
 from stacfs.results.resultset import ResultSet
 
 
@@ -20,7 +23,7 @@ def pagedir(
     number: int,
     rest: tuple[str, ...],
     *,
-    goal: str,
+    where: tuple[str, str],
 ) -> Node:
     """Return page ``number``, or the entry ``rest[0]`` in it.
 
@@ -32,7 +35,8 @@ def pagedir(
         found: The result set of the paged directory.
         number: The page number; ``0`` for a name that is no page.
         rest: Empty for the page directory, or one name in it.
-        goal: The target of the item symlink ``rest[0]``.
+        where: The path of the page directory or of the entry, and the
+            canonical collection directory from the same root.
 
     Returns:
         The node.
@@ -43,25 +47,35 @@ def pagedir(
     """
     most = mount.results.search.pages
     if not rest and 0 < number <= found.listed(most):
-        return Folder(lambda: _names(mount, found, number))
+        return _folder(mount, found, number, where)
     current = found.page(number) if number else None
     if current is None:
         raise StacError(ENOENT, "")
     if not rest:
-        return Folder(lambda: _names(mount, found, number))
+        return _folder(mount, found, number, where)
     steps = _steps(number, current)
     if rest[0] in steps:
         return Link(steps[rest[0]])
     if rest[0] in itemnames(mount.names, current):
-        return Link(goal)
+        path, home = where
+        return Link(target(path, f"{home}/{rest[0]}"))
     raise StacError(ENOENT, "")
 
 
-def _names(mount: Mount, found: ResultSet, number: int) -> list[str]:
-    current = found.page(number)
-    if current is None:
-        raise StacError(ENOENT, "")
-    return [*itemnames(mount.names, current), *_steps(number, current)]
+def _folder(
+    mount: Mount, found: ResultSet, number: int, where: tuple[str, str]
+) -> Folder:
+    @cache
+    def entries() -> dict[str, Child]:
+        """Return the item links and the steps of the page."""
+        current = found.page(number)
+        if current is None:
+            raise StacError(ENOENT, "")
+        steps = {k: Link(v) for k, v in _steps(number, current).items()}
+        names = [*itemnames(mount.names, current), *steps]
+        return links(names, steps, where=where)
+
+    return Folder(lambda: list(entries()), known=entries)
 
 
 def _steps(number: int, current: Page) -> dict[str, str]:

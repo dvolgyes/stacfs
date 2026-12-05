@@ -20,12 +20,17 @@ from stacfs.net.window import Window
 from stacfs.nodes.folder import Folder
 from stacfs.nodes.mount import Mount
 from stacfs.query.model import Query
+from stacfs.search.queries import Queries
 from tests.fakes import Backend, Remote, make, node
 
 COLL = "/cdse/a%2Fb"
 ITEM = f"{COLL}/S2A_1"
-WRITTEN = ("/?q=mine", f"{COLL}/?q=mine")
-FILTER = b'{"limit": 2}'
+WRITTEN = {
+    "/?q=mine": b'{"limit": 2}',
+    f"{COLL}/?q=mine": b'{"limit": 2}',
+    "/?q=bad": b"{",
+    "/?q=empty": None,
+}
 UNLISTED = ("/?q=limit=1", f"{COLL}/?q=limit=1", "/cdse/?q=limit=1")
 
 
@@ -99,17 +104,19 @@ def grow(tmp_path: Path) -> Tree:
     backends = {n: Counting() for n in base.sources}
     mount = replace(
         base,
+        queries=Queries(most=len(WRITTEN)),
         sources={
             n: replace(s, backend=Cached(backends[n], Lifetimes()))
             for n, s in base.sources.items()
         },
     )
     ops = Stacfs(mount, owner=(1, 2), mtime=7, close=lambda: None)
-    for path in WRITTEN:
+    for path, data in WRITTEN.items():
         ops.mkdir(path, 0o755)
-        fh = ops.create(f"{path}/filter.json", 0o644, os.O_WRONLY)
-        ops.write(None, FILTER, 0, fh)
-        ops.release(None, fh)
+        if data is not None:
+            fh = ops.create(f"{path}/filter.json", 0o644, os.O_WRONLY)
+            ops.write(None, data, 0, fh)
+            ops.release(None, fh)
     return Tree(ops, mount, tuple(backends.values()), remote)
 
 
@@ -157,7 +164,7 @@ def test_attributes_equal_getattr(tree: Tree) -> None:
             if "st_nlink" in attrs:
                 sent += 1
                 assert attrs == tree.ops.getattr(child(path, name), None), (path, name)
-    assert sent > 200
+    assert sent > 300
 
 
 def test_known_entries_send_no_request(tree: Tree) -> None:
@@ -204,3 +211,18 @@ def test_access_becomes_known_after_a_read(tree: Tree) -> None:
     sent = tree.ops.getattr(f"{path}/access", None)
     assert not unknown(tree.ops, path)
     assert entries(tree.ops, path)["access"] == sent
+
+
+@pytest.mark.parametrize(
+    "path", ["/?q=bad", "/?q=empty", "/?q=mine/cdse", f"{COLL}/?q=mine/@page"]
+)
+def test_query_entries_are_known(tree: Tree, path: str) -> None:
+    assert not unknown(tree.ops, path)
+
+
+def test_results_become_known_after_their_search(tree: Tree) -> None:
+    path = "/?q=limit=1"
+    waiting = {"count.txt", "context.json", "results.tsv", "results.geojson"}
+    assert unknown(tree.ops, path) == waiting
+    tree.ops.getattr(f"{path}/count.txt", None)
+    assert not unknown(tree.ops, path)

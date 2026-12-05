@@ -1,6 +1,7 @@
 """``@next`` and ``@page/`` below a directory that lists items (§5.6)."""
 
 from errno import ENOENT
+from functools import cache
 
 from stacfs.errors import StacError
 from stacfs.nodes.folder import Folder
@@ -11,7 +12,6 @@ from stacfs.nodes.pagedir import pagedir
 from stacfs.paths.page import page
 from stacfs.paths.page_name import page_name
 from stacfs.paths.reserved import NEXT, PAGES
-from stacfs.paths.target import target
 from stacfs.results.resultset import ResultSet
 
 
@@ -20,8 +20,7 @@ def pages(
     found: ResultSet,
     rest: tuple[str, ...],
     *,
-    path: str,
-    home: str,
+    where: tuple[str, str],
 ) -> Node:
     """Return the page entry ``rest``.
 
@@ -29,8 +28,8 @@ def pages(
         mount: The mount state.
         found: The result set of the directory.
         rest: ``@next``, ``@page``, ``@page/{nnnn}``, or ``@page/{nnnn}/{name}``.
-        path: The path of the entry, from a root that ``home`` shares.
-        home: The canonical collection directory, from the same root.
+        where: The path of the entry, and the canonical collection directory
+            from the same root.
 
     Returns:
         The node.
@@ -46,6 +45,8 @@ def pages(
         return Link(f"{PAGES}/{page_name(2)}")
     if rest == (PAGES,):
         most = mount.results.search.pages
-        return Folder(lambda: [page_name(n) for n in range(1, found.listed(most) + 1)])
-    goal = target(path, f"{home}/{rest[-1]}")
-    return pagedir(mount, found, page(rest[1]) or 0, rest[2:], goal=goal)
+        shown = cache(lambda: [page_name(n) for n in range(1, found.listed(most) + 1)])
+        return Folder(
+            lambda: list(shown()), known=lambda: dict.fromkeys(shown(), Folder(tuple))
+        )
+    return pagedir(mount, found, page(rest[1]) or 0, rest[2:], where=where)

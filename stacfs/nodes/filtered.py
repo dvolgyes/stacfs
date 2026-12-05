@@ -1,6 +1,6 @@
 """Query directories and filtered views at root and provider scope (§4.1, §6.5)."""
 
-from functools import partial
+from functools import cache, partial
 
 from stacfs.nodes.dirnames import dirnames
 from stacfs.nodes.effective import effective
@@ -9,6 +9,7 @@ from stacfs.nodes.gather import gather
 from stacfs.nodes.mount import Mount
 from stacfs.nodes.node import Node
 from stacfs.nodes.resultfile import resultfile
+from stacfs.nodes.resultfiles import resultfiles
 from stacfs.nodes.scoped import scoped
 from stacfs.nodes.written import written
 from stacfs.paths.location import Location
@@ -41,10 +42,16 @@ def filtered(mount: Mount, location: Location) -> Node:
         outcome = partial(gather, mount, names, query, location.last.name)
         return resultfile(location.rest[0], outcome)
     files = list(RESULT_FILES) if location.kind == "query" else []
-    if not location.parts:
-        return Folder(lambda: [*files, *mount.sources], writable=True)
+    sent = cache(lambda: resultfiles(mount, names, query, location) if files else {})
+    shown = (
+        cache(lambda: list(mount.sources))
+        if not location.parts
+        else cache(lambda: _collections(mount, names[0], query))
+    )
     return Folder(
-        lambda: [*files, *_collections(mount, names[0], query)], writable=True
+        lambda: [*files, *shown()],
+        writable=True,
+        known=lambda: sent() | {n: Folder(tuple, writable=True) for n in shown()},
     )
 
 

@@ -56,11 +56,12 @@ def _unready(
     name: str | None, found: Written, invalid: Invalid | None, after: tuple[str, ...]
 ) -> Node:
     problem = None if invalid is None else invalid.reason
+    report = Blob(status(Outcome(Query(), name, (), 0, problem)))
     if not after:
-        names = (
-            ["status.json"] if found.data is None else ["filter.json", "status.json"]
-        )
-        return Folder(lambda: names)
+        files = {"status.json": report}
+        if found.data is not None:
+            files = {"filter.json": Blob(found.data, writable=True)} | files
+        return Folder(lambda: list(files), known=lambda: files)
     if after != ("status.json",):
         raise StacError(ENOENT, "")
-    return Blob(status(Outcome(Query(), name, (), 0, problem)))
+    return report

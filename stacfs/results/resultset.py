@@ -69,8 +69,12 @@ class ResultSet:
 
     def head(self) -> Progress:
         """Reach the items of the result files, or the end; failures stay in the result."""
-        self._reach(lambda p: sum(len(x.items) for x in p.pages) >= self._cut.keep)
+        self._reach(self._headed)
         return self.progress
+
+    def ready(self) -> bool:
+        """Whether :meth:`head` returns without a request."""
+        return self._headed(self.progress) or not self.progress.more
 
     def page(self, number: int) -> Page | None:
         """Return the page ``number``, walking forward to it.
@@ -126,6 +130,9 @@ class ResultSet:
                 return count
         found = self.progress
         return min(len(found.pages) + int(found.more), MAX_PAGE)
+
+    def _headed(self, found: Progress) -> bool:
+        return sum(len(x.items) for x in found.pages) >= self._cut.keep
 
     def _reach(self, done: Callable[[Progress], bool]) -> None:
         if done(self.progress) or not self.progress.more:

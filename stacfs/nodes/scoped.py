@@ -1,7 +1,7 @@
 """Query directories, filtered views, and result links at collection scope (§4.3, §5.6)."""
 
 from errno import ENOENT
-from functools import partial
+from functools import cache, partial
 
 from stacfs.errors import StacError
 from stacfs.nodes.cid import cid
@@ -9,11 +9,14 @@ from stacfs.nodes.folder import Folder
 from stacfs.nodes.gather import gather
 from stacfs.nodes.itemnames import itemnames
 from stacfs.nodes.link import Link
+from stacfs.nodes.links import links
 from stacfs.nodes.mount import Mount
 from stacfs.nodes.node import Node
 from stacfs.nodes.pages import pages
 from stacfs.nodes.resultfile import resultfile
+from stacfs.nodes.resultfiles import resultfiles
 from stacfs.paths.location import Location
+from stacfs.paths.page_name import page_name
 from stacfs.paths.reserved import NEXT, PAGES, RESULT_FILES
 from stacfs.paths.target import target
 from stacfs.query.bounds import Bounds
@@ -56,9 +59,18 @@ def scoped(mount: Mount, location: Location, query: Query) -> Node:
         outcome = partial(gather, mount, [name], query, location.last.name)
         return resultfile(rest[0], outcome)
     if rest:
-        return pages(mount, walk, rest, path=path, home=home)
+        return pages(mount, walk, rest, where=(path, home))
     files = list(RESULT_FILES) if location.kind == "query" else []
-    return Folder(lambda: [*files, *_first(mount, walk)], writable=True)
+    shown = cache(lambda: _first(mount, walk))
+    steps = {NEXT: Link(f"{PAGES}/{page_name(2)}"), PAGES: Folder(tuple)}
+    return Folder(
+        lambda: [*files, *shown()],
+        writable=True,
+        known=lambda: (
+            (resultfiles(mount, [name], query, location) if files else {})
+            | links(shown(), steps, where=(path, home))
+        ),
+    )
 
 
 def _member(mount: Mount, walk: ResultSet, name: str, goal: str) -> Link:

@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from errno import ENOENT
 
+from stacfs.assets.cog import note
 from stacfs.assets.mime import extension
 from stacfs.errors import StacError
 from stacfs.nodes.blob import Blob
@@ -55,7 +56,7 @@ def asset(
         return payload
     if name == "size":
         return Blob(f"{payload.size}\n".encode())
-    return Blob(f"{mount.reader.access(payload.url, payload.size)}\n".encode())
+    return _access(mount.reader.access(payload.url, payload.size), doc, data)
 
 
 def _known(
@@ -72,5 +73,9 @@ def _known(
     found |= {data: payload, "size": Blob(f"{payload.size}\n".encode())}
     strategy = mount.reader.strategy(payload.url)
     if strategy is not None:
-        found["access"] = Blob(f"{strategy}\n".encode())
+        found["access"] = _access(strategy, doc, data)
     return found
+
+
+def _access(strategy: str, doc: Mapping[str, object], data: str) -> Blob:
+    return Blob(f"{strategy}\n{note(strategy, doc, data)}".encode())

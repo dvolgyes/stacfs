@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from stacfs.assets.cog import NOTE
 from stacfs.errors import StacError
 from stacfs.nodes.mount import Mount
 from stacfs.nodes.payload import Payload
@@ -79,7 +80,7 @@ def test_item(mount: Mount) -> None:
     assert ls(mount, f"{base}/assets") == ["B04", "B08", "nohref"]
     assert cat(mount, f"{base}/assets/B04/href") == f"{TIF}?sig=REDACTED\n".encode()
     assert cat(mount, f"{base}/assets/B04/size") == f"{len(DATA)}\n".encode()
-    assert cat(mount, f"{base}/assets/B04/access") == b"range\n"
+    assert cat(mount, f"{base}/assets/B04/access") == f"range\n{NOTE}".encode()
 
 
 def test_data_files(mount: Mount) -> None:

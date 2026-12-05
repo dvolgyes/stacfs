@@ -1,9 +1,9 @@
-# stac_fs — Design
+# stacfs — Design
 
 > **Status:** Revised design, 2026-12-05.
 > Not implemented.
-> The code in `stac_fs/` predates this revision and does not implement it (§17).
-> Where this document and `stac_fs.md` disagree, this document is authoritative (§18).
+> The code in `stacfs/` predates this revision and does not implement it (§17).
+> Where this document and `stacfs.md` disagree, this document is authoritative (§18).
 
 Decision states used in this document:
 
@@ -36,12 +36,15 @@ Decision states used in this document:
 | D17 | Backends are synchronous. | DECIDED (original design) | §14 |
 | D18 | rasterio and hypothesis are approved as test or runtime dependencies; pydantic is approved as a runtime dependency. Each needs a registry check before it is added. | DECIDED | §19 |
 | D19 | pystac-client and rustac are not reused for now. Temporary deferral: the backend logic will be replaced later, and the question reopens then. | DECIDED | §14 |
+| D20 | Pages are reached only through server `next` links. stacfs never sends a page number. A `next` link is followed only when its origin is the origin of the API URL. | ADOPTED (fixes the Planetary Computer paging defect: the server ignores `?page=`, so every page returned page 1) | §5.1, §14 |
+| D21 | Time-limited asset tokens (Planetary Computer SAS) are a credential type. stacfs obtains them, caches them per storage container, refreshes them before expiry, and adds them to the request URL at request time only. | ADOPTED (fixes unreadable Planetary Computer assets: unsigned reads fail with HTTP 409) | §9.2, §9.4 |
+| D22 | Correctness before traffic. A response becomes file bytes only when it is verifiably the requested bytes: a 206 must match its `Content-Range`, a 200 must be a body status from the requested origin or a non-HTML cross-origin redirect. Anything else is an error, never data. A server that ignores Range is read in full once, up to a size limit. | ADOPTED (fixes silent corruption: a USGS LandsatLook asset read returned the HTML of a login page as image bytes) | §8.2, §12, §19.1 |
 
 ---
 
 ## 1. Purpose and scope
 
-stac_fs mounts one or more STAC catalogs as a POSIX directory tree for AI agents.
+stacfs mounts one or more STAC catalogs as a POSIX directory tree for AI agents.
 It supports dynamic STAC APIs and static STAC catalogs.
 The agent reads small text files to discover and select data, and reads pixels through the mount.
 The agent never handles credentials.
@@ -59,14 +62,14 @@ The agent selects items by space, time, and properties through path-encoded quer
 - Derived pixel products such as previews, clipped windows, or statistics (§16).
 - Any form of credential or signed URL handed to the agent (D2).
 
-**Platform constraint:** stac_fs needs FUSE (`/dev/fuse`) on Linux.
+**Platform constraint:** stacfs needs FUSE (`/dev/fuse`) on Linux.
 Containers and sandboxes without FUSE access cannot use it.
 
 ---
 
 ## 2. Architecture
 
-stac_fs is **a filesystem as a function of path**.
+stacfs is **a filesystem as a function of path**.
 No tree is built eagerly, because catalogs contain millions of items.
 
 1. `paths.py` parses a path into a typed `Location`.
@@ -149,7 +152,7 @@ Dependency rules:
     └── search/{name}/                  catalog named query
 ```
 
-Removed relative to `stac_fs.md`:
+Removed relative to `stacfs.md`:
 `.catalog/` (its files move to `{cat}/`), `items/page_N/`, `items/.pagination/`, `browse/` (D16), `.warning` sibling files (replaced by `access`), and `search_schema.json` (§6.4).
 
 ---
@@ -247,6 +250,19 @@ STAC API pages are reached through `next` links, including links that carry a PO
 Static catalogs are reached through item and child links.
 No page can be addressed by number.
 
+Paging rules (D20):
+
+- The first request has no paging parameter other than `limit`.
+- Each later request is the `next` link of the previous response, exactly as given: `href` resolved against the response URL, `method`, `body`, and `merge`.
+  stacfs does not build a paging URL itself.
+  Servers page with opaque tokens (Planetary Computer: `token=next:…`) and silently ignore `page=`, so a constructed `page=N` URL returns the first page again.
+- A `next` link whose scheme, host, or port differs from the API URL is not followed.
+  The result set ends there, with state `partial` and a warning in `status.json`.
+  Following it would send the catalog's credentials (§9.2) and requests to a host that catalog data chose.
+- A response without a `next` link ends the result set.
+- A repeated `next` URL (a cycle) ends the result set with state `partial`.
+- The walk is single-flight per result set (§15): concurrent readers do not fetch a page twice and cannot attach a page to the wrong position.
+
 `limit` bounds the number of items a result set exposes.
 The default is `default_limit` (100); the maximum is `max_limit` (1000).
 
@@ -279,7 +295,7 @@ When the state is `error`, reads of `count.txt`, `context.json`, `results.*`, an
 
 The count comes from `numberMatched` (exact) or the context extension's `matched`.
 If the server provides neither, the count is `unknown`.
-stac_fs never sends `limit=0`: the STAC API item-search specification sets the minimum `limit` to 1.
+stacfs never sends `limit=0`: the STAC API item-search specification sets the minimum `limit` to 1.
 
 ### 5.4 Execution by capability
 
@@ -421,7 +437,7 @@ One rule converts catalog, collection, item, and asset objects into directories.
 
 Examples: `items/{id}/properties/eo:cloud_cover` contains `12.4`, `items/{id}/bbox.json` contains the bbox array, `collections/{coll}/description` contains the description text.
 
-This rule replaces the hand-picked file lists of `stac_fs.md` (`datetime.txt`, `bbox.geojson`, `keywords.txt`, `href.txt`, …).
+This rule replaces the hand-picked file lists of `stacfs.md` (`datetime.txt`, `bbox.geojson`, `keywords.txt`, `href.txt`, …).
 STAC extensions appear without code changes.
 
 The size of a projected file requires its object.
@@ -435,7 +451,7 @@ The size of a projected file requires its object.
 
 `data.{ext}` is a byte-exact proxy of the remote object.
 A FUSE `read(offset, size)` maps to a ranged read of the same bytes.
-stac_fs does not parse TIFF structure: GDAL issues its own reads for headers, IFDs, and tiles.
+stacfs does not parse TIFF structure: GDAL issues its own reads for headers, IFDs, and tiles.
 
 `ext` comes from the suffix of the href's URL path (query string ignored).
 If there is no suffix, `ext` comes from the MIME map in `constants.py`, else `bin`.
@@ -452,6 +468,19 @@ The `access` file reports the strategy for the asset.
 `access` also notes when a TIFF asset is not marked cloud-optimized, because ranged reads then work but are inefficient.
 Detection happens on the first read and is cached per URL.
 
+Response validation (D22), on every read:
+
+- Range requests send `Accept-Encoding: identity`, so offsets refer to the stored bytes.
+- A 206 is accepted only when `Content-Range` is present and starts at the requested offset.
+  The body must hold exactly `min(offset + length, total) - offset` bytes; a short body is an error, not a short read.
+- A 200 to a Range request means the server ignores Range: the strategy becomes `spool`.
+  When the declared length is above the limit (`max_spool_bytes`; current code: `max_full_bytes`, 256 MiB, held in memory), the read fails before the body is read.
+  A body without a declared length stops at the limit.
+- Any status other than 200, 203, or 206 is an error, also when the body is not empty (Digital Earth Australia answers a bot challenge with 202 and an empty body).
+- A redirect to another origin that ends in `text/html` is an authentication page, not data (USGS LandsatLook redirects asset reads to a login page that answers 200).
+
+All observed range-capable providers answer 206 also without `Accept-Ranges` (swisstopo), so range support is detected from the response, not from headers.
+
 ### 8.3 Size
 
 `st_size` of `data.{ext}` comes from, in order:
@@ -461,7 +490,7 @@ Detection happens on the first read and is cached per URL.
 3. the spool, for objects without `Content-Length` and below `max_spool_bytes`.
 
 If none succeeds, `getattr` fails with `EIO`.
-stac_fs never reports size 0 for a real object, because GDAL then treats the file as empty.
+stacfs never reports size 0 for a real object, because GDAL then treats the file as empty.
 
 ### 8.4 Read coalescing
 
@@ -489,7 +518,7 @@ The VRT grid comes from STAC metadata only:
 
 Assets with different resolutions share the finest grid; coarser sources are scaled through `SrcRect` and `DstRect`.
 Assets with different CRS, or with missing metadata, make the VRT resolve to `ENOENT`, and the reason goes to the error log.
-stac_fs does not probe file headers to build VRTs in this version.
+stacfs does not probe file headers to build VRTs in this version.
 
 ### 8.6 Href redaction (D9)
 
@@ -523,7 +552,7 @@ Adding them later is additive and would need a new decision.
 Requirements:
 
 - R1: A credential is sent only to the URL prefix it is configured for.
-- R2: A URL from catalog JSON cannot make stac_fs read local files or internal services, unless the config allows it.
+- R2: A URL from catalog JSON cannot make stacfs read local files or internal services, unless the config allows it.
 - R3: No credential or signed URL reaches any file the agent can read.
 
 ### 9.2 Credentials (D7)
@@ -545,8 +574,34 @@ credentials:
   A credential never follows a redirect to a different origin.
 - A credential is never sent over `http://` unless its entry sets `allow_insecure: true`.
 
-This replaces the per-catalog `auth` block of `stac_fs.md`.
+This replaces the per-catalog `auth` block of `stacfs.md`.
 Asset hosts often differ from catalog hosts; a per-catalog credential would leak to them.
+
+**Token credentials (D21).**
+Some providers issue short-lived tokens that must be added to each asset URL.
+Microsoft Planetary Computer is the first:
+
+```yaml
+credentials:
+  - match: https://*.blob.core.windows.net/
+    auth: {type: planetary_computer, subscription_key: '${PC_SDK_SUBSCRIPTION_KEY}'}  # key optional
+```
+
+- A `match` host may start with `*.`.
+  It then matches any host that ends with the rest of the pattern at a label boundary.
+  A wildcard is allowed only with `https`.
+- For each request URL `https://{account}.blob.core.windows.net/{container}/…`, stacfs gets a token from `GET {token_url}/{account}/{container}` (default `https://planetarycomputer.microsoft.com/api/sas/v1/token`).
+  The response holds `token` (a SAS query string) and `msft:expiry`.
+- `account` and `container` must be valid Azure names (account `[a-z0-9]{3,24}`, container 3–63 characters of `[a-z0-9-]`) before they are put into the token URL.
+  A URL that fails this check is fetched unsigned.
+- Tokens are cached per `(account, container)` and replaced `token_refresh_margin_seconds` (default 300) before `msft:expiry`.
+  The cache is thread-safe; one token request per container is in flight at a time.
+- The optional subscription key is sent only to the token endpoint, in the `Ocp-Apim-Subscription-Key` header.
+  It is never sent to the STAC API or to blob storage.
+- A URL that already has a `sig` query parameter is not signed again.
+- A token response without `token`, without `msft:expiry`, or with an expiry without a time zone is an error, not an unsigned fallback.
+- Signing happens inside `fetch.py`, immediately before the request.
+  The signed URL is never stored in a cache key, a served file, `status.json`, an exception message, or a log line (R3, §9.5).
 
 ### 9.3 URL policy (D8)
 
@@ -574,8 +629,12 @@ class Fetcher(Protocol):
 
 **fsspec is the default transport.**
 `fetch.py` relays each call to fsspec with as little code as possible: `get` maps to `cat_file(url, start, end)`, `info` maps to `info(url)`.
-stac_fs does not implement request signing, credential chains, or retries that fsspec or its backend (s3fs, adlfs, gcsfs, the HTTP filesystem) already provide.
+stacfs does not implement request signing, credential chains, or retries that fsspec or its backend (s3fs, adlfs, gcsfs, the HTTP filesystem) already provide.
 The custom S3 SigV4 and Azure SAS code of the current code base is removed.
+Exception: token credentials (§9.2, D21).
+Their tokens expire, so they cannot be fixed `storage_options`; `fetch.py` adds the current token to the URL before it relays the call.
+This is the only URL signing stacfs owns.
+The `planetary-computer` package also implements this signing; it is not yet evaluated as a dependency.
 
 Each `credentials` entry (§9.2) becomes the `storage_options` of one fsspec filesystem instance.
 `fetch.py` selects the instance by longest-prefix match, so a credential reaches only its prefix.
@@ -593,10 +652,22 @@ Checks required before P1.5 is complete:
    If no mechanism works for a protocol, the DNS-rebinding gap is a residual risk for that protocol (§9.6).
 3. Show that redirects to a different origin do not carry the instance's credentials.
 
+Requirements on any transport, observed on real providers (§19.1):
+
+- **Retries:** connection errors and HTTP 408, 429, 500, 502, 503, 504 are retried up to `max_retries` with exponential backoff.
+  `Retry-After` (seconds or HTTP date) replaces the backoff; a value above `max_retry_after_seconds` (60) fails at once instead of blocking a FUSE call.
+  Other statuses fail at once, with the status in the error (Copernicus Data Space answers 429 under load).
+- **Anonymous S3:** an `s3://bucket/key` href without configured credentials is read over HTTPS from the bucket's own region.
+  The region comes from the `x-amz-bucket-region` header of one HEAD request per bucket, cached for the mount (Digital Earth Africa uses the opt-in region `af-south-1`, where the global endpoint does not work).
+  Bucket name and region are validated before they become part of a host name.
+  A bucket with dots uses path-style URLs, because virtual-host TLS fails for it.
+
 ### 9.5 Secrets
 
 - `${ENV_VAR}` substitution happens at config load.
 - `/.stac/config.json` and logs redact auth fields, URL user info, and query-parameter values.
+- Transport errors name the URL without its query and fragment, and the failure as an HTTP status or exception type.
+  They do not chain the transport exception, because its text contains the full, possibly signed, URL.
 - `auth_refresh_command` runs only from the trusted config; it is never derived from catalog data.
 
 ### 9.6 Residual risks
@@ -607,6 +678,8 @@ Checks required before P1.5 is complete:
 | Secrets inside non-`href` JSON fields. | Not redacted. | Catalog provider; documented in `help.md` |
 | Agent copies data out through its other tools. | Out of scope. | Operator of the agent |
 | DNS rebinding, if a transport cannot check the connected address (§9.4 check 2). | Open until P1.5. | Project owner |
+| An `s3://` href names a bucket of a non-AWS S3 service. Copernicus Data Space hrefs are `s3://eodata/…` on `eodata.dataspace.copernicus.eu`; an AWS bucket named `eodata` also exists and belongs to someone else. | Open. stacfs must take the endpoint from the asset's `storage:schemes` or from per-catalog configuration, and never read a non-AWS bucket from AWS. Today the read fails with 403. | Project owner |
+| A custom auth header (not `Authorization`) follows a cross-origin redirect; httpx strips only `Authorization`. | Open in the current code; §9.4 check 3 covers it for the new transport. | Project owner |
 
 ---
 
@@ -655,7 +728,7 @@ After `open`, callbacks use `fh` and do not resolve the path again.
 | `read` on a directory | `EISDIR` |
 | Mutation outside the named-query surface | `EROFS` |
 | Invalid JSON in `query.json` at `flush` | `EINVAL` |
-| Backend 401/403, or URL refused by policy | `EACCES` |
+| Backend 401/403, URL refused by policy, or a non-data response (D22: login page, bot challenge) | `EACCES` |
 | Backend 404 | `ENOENT` |
 | Backend 5xx or timeout after retries; result set in `error` state; size unknowable | `EIO` |
 | Unexpected exception | `EIO` (D15) |
@@ -703,6 +776,12 @@ class Backend(Protocol):
 
 **STAC API backend:**
 reads conformance classes from the landing page, follows `next` links including method, body, and merge flags, and uses `POST /search` when item search is supported, else `GET /collections/{coll}/items`.
+Paging follows the rules of §5.1 (D20).
+The count comes from `numberMatched` or `context.matched` (§5.3); servers such as Planetary Computer send only `numberReturned`, so the count is `unknown`.
+`GET /collections` is also paged by `next` links (Copernicus Data Space, NASA CMR, swisstopo), with the same rules, a cycle stop, and a page limit.
+The landing page is requested without a trailing slash and, after a 404, with one (CDS serves it only at `…/v1/`).
+`GET /collections/{coll}/items` answering 501 means the API has no item endpoints (CDS); such collections have no items.
+A JSON response that is not a JSON object is an error that names the URL; an HTML body is named as an HTML page (Digital Earth Africa answers `/collections` with an HTML error page and status 200).
 
 **Static backend:**
 walks links lazily.
@@ -741,15 +820,23 @@ The backend logic will be replaced later; that replacement reopens the reuse que
 | stac-geoparquet backend | Deferred | Would make static search practical at scale. |
 | Native link-graph view (`children/`, `parent`) | Deferred | Collections and items cover the primary use. |
 | Facets from the aggregation extension | Deferred | Path queries cover selection. |
-| Planetary Computer SAS signing | Deferred | Needs its own auth provider (per-collection token endpoint). |
 | Async backends | Deferred | §14. |
 
 ---
 
 ## 17. Relation to the existing code
 
-The code in `stac_fs/` was written against the previous design.
+The code in `stacfs/` was written against the previous design.
 It has not been reviewed against this revision.
+
+Interim fixes in the current code (2026-12-05), kept until the rewrite:
+
+- `backends/stac_api.py` follows `next` links for collection item pages and refuses cross-origin and non-GET links (D20).
+  It still exposes `page_N` directories; page `N` is reached by walking `N` links from page 0.
+- `auth.py` has the `planetary_computer` auth type, and `fetch.py` signs blob URLs with it (D21).
+  It is still bound to a catalog, not to a URL prefix (D7), so `CogProxy` passes the catalog name.
+- `fetch.py` errors no longer contain URL queries.
+
 Expected impact, to be confirmed by a code audit:
 
 | Module | Expected change |
@@ -765,12 +852,12 @@ Expected impact, to be confirmed by a code audit:
 
 ---
 
-## 18. Changes to `stac_fs.md`
+## 18. Changes to `stacfs.md`
 
-`stac_fs.md` remains the statement of motivation.
+`stacfs.md` remains the statement of motivation.
 These parts are superseded:
 
-| `stac_fs.md` | Replaced by |
+| `stacfs.md` | Replaced by |
 | -- | -- |
 | §3 layout: `.catalog/`, `page_N/`, `.pagination/`, `browse/`, hand-picked files | §3, §7 |
 | §3 and §7 symlink targets `../../../items/page_X/…`, `../../collections/…`, `../../{catalog}/…` (two of the three are wrong by one level) | §4.3 computed targets |
@@ -798,16 +885,47 @@ These parts are superseded:
 | Symlinks | For every scope and query depth: `posixpath.normpath(join(dirname(link), target))` equals the canonical path | parallel |
 | Projection | Fixture objects → expected entries; reserved-name collisions; redaction | parallel |
 | Assets | Mock range server: byte-exact reads, 200-instead-of-206 → spool, size order, single-flight | parallel |
+| Response validation (regression, D22) | Fake servers for each row of §19.1: 206 with wrong offset, missing `Content-Range`, short or truncated body; 200 above the size limit, declared and undeclared; cross-origin redirect to an HTML login page; same-origin HTML accepted as data; 202 bot challenge; zero-length and negative ranges | parallel |
+| Retries (regression) | 429 with `Retry-After` in seconds, as a past date, and above the limit; exponential backoff; last status reported after the final attempt; no retry for 400, 401, 403, 404, 409, 501; connection errors retried | parallel |
+| Anonymous S3 (regression) | Fake S3: region probed once per bucket; regional virtual-host URL; path style for dotted buckets; key encoded exactly once; configured credentials sign with their own region; invalid bucket names, ports, user info, empty keys, and malformed region headers refused before any request | parallel |
+| Provider API quirks (regression) | Collections paged by `next`, foreign `next` and cycles stop; landing 404 retried with slash; items 501 → empty; HTML or non-object JSON → named error | parallel |
 | VRT | Generated VRT opens in GDAL; pixel equality against direct reads of a local fixture COG | parallel |
 | Policy and credentials | Catalog href to `file:///etc/passwd` from an HTTP catalog → refused; `169.254.169.254` → refused; credential absent on other origins and on cross-origin redirects; redaction in `config.json`, hrefs, logs | parallel |
+| Paging (regression, every backend) | Mock server whose pages differ and that ignores `page=`: page 1 differs from page 0; no request contains `page=`; relative `next` resolved; end of links → end of result set; cross-origin, scheme-downgrade, and protocol-relative `next` links not followed; cycle stops; concurrent readers get the correct pages | parallel |
+| Token credentials (regression) | Fake token endpoint: blob URL signed, existing query kept, token reused per container and refreshed before expiry, subscription key only on the token request, look-alike hosts (`….blob.core.windows.net.evil.example`), `http`, invalid container names, and already-signed URLs not signed; malformed token response → error; no `sig` in exception text | parallel |
 | `StacFS` callbacks | Direct calls without a mount | parallel |
 | Mount | Real mount: `ls`, `cat`, `readlink`, `echo … > query.json` twice, Python write, rename refused, `find -L` over a result set | single worker |
-| Real catalogs | Earth Search and a static fixture, `limit=3`, small windows; marked `integration` | single worker |
+| Real catalogs | Every provider of §19.1: landing or collection JSON, at most two pages of two items (page 1 ≠ page 0), one range read of at most 16 bytes checked against the TIFF or Parquet magic; credential-protected providers must fail with a clear error. `tests/test_live_providers.py`, marked `live`, skipped unless `--live` | single worker (`-n 0`) |
 | Measurement | Window read through the mount compared with GDAL direct access on a public COG, repeated runs; calibrates block size and timeouts | single worker |
 
 The VRT tests use GDAL through rasterio.
 Generated-input tests use `hypothesis`.
 Both are approved (D18); each needs a registry check before it is added.
+
+### 19.1 Provider matrix
+
+Observed on 2026-12-05 with small live requests.
+"Range" is the answer to `Range: bytes=0-15` on a data asset.
+Re-check a row when its live test fails; providers change.
+
+| Provider | Kind | Assets | Range | Notes |
+| -- | -- | -- | -- | -- |
+| Planetary Computer | API | Azure blob, SAS token (D21) | 206 | `next` links only; no `numberMatched` |
+| Earth Search (Element 84) | API | HTTPS (S3 public) | 206 |  |
+| Brazil Data Cube (INPE) | API | HTTPS | 206 |  |
+| CanElevation | API | HTTPS | 206 | Single assets above 100 GB: a full download is never an option |
+| swisstopo, MeteoSwiss | API (shared) | HTTPS | 206 | No `Accept-Ranges` header; collections paged |
+| Digital Earth Africa | API | `s3://` in `af-south-1` | 206 | `/collections` answers an HTML error page with 200; items redirect to search |
+| Digital Earth Australia | API | HTTPS, `s3://` | 206 | Web firewall can answer 202 with an empty body (bot challenge) |
+| CDS / ECMWF | API, collections only | none | n/a | Landing page only with trailing slash; items 501 |
+| Overture Maps | static | HTTPS Parquet | 206 | Collections nested two levels below the root |
+| LINES (NZ elevation) | static | relative hrefs on S3 HTTPS | 206 | Hundreds of collections below the root |
+| USGS LandsatLook | API | HTTPS needs login; `s3://usgs-landsat` is requester-pays | login redirect | Unauthenticated HTTPS reads end at an HTML login page (D22) |
+| NASA CMR-STAC | API | HTTPS needs Earthdata Login | 401 | Collections paged |
+| Copernicus Data Space (ESA) | API | `s3://eodata` on CDSE S3; HTTPS OData alternate needs an OIDC token | 401 without token | 429 under load; collections paged (443); S3 endpoint is not AWS (§9.6) |
+
+Copernicus Data Space limits each user to 4 connections and 20 MB/s; range support of its S3 service is not yet measured, because it needs credentials.
+The current static backend lists only the root's direct children and does not cache documents, so Overture and LINES are covered only at fetch level until the static backend of §14 exists.
 
 ---
 

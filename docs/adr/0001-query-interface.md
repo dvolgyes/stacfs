@@ -18,7 +18,7 @@ Once agents and scripts depend on it, changing it is costly.
 
 ## Decision
 
-stac_fs accepts queries in two forms that resolve to the same result set:
+stacfs accepts queries in two forms that resolve to the same result set:
 
 1. **Path form:** `{scope}/q/{key=value}/…/`, one constraint per segment, for example `q/bbox=13.2,52.4,13.6,52.6/eo:cloud_cover@lt=20/`.
    It is stateless.

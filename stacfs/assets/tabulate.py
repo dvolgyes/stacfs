@@ -14,6 +14,7 @@ def tabulate(
     where: tuple[str, str],
     *,
     zips: bool,
+    packed: str | None = None,
 ) -> Table:
     """Return the shown assets of an item and their data file names.
 
@@ -22,6 +23,8 @@ def tabulate(
         rules: The trusted rename rules, in order.
         where: The encoded provider and collection names.
         zips: Whether on-demand zips are shown (``--cdse-zip``).
+        packed: The asset key shown as a directory of that name instead of
+            a data file; its asset stays under ``assets/`` (§8.7).
 
     Returns:
         The asset keys, data file names, and name clashes.
@@ -30,14 +33,20 @@ def tabulate(
     owners: dict[str, list[str]] = {}
     for key, asset in shown.items():
         owners.setdefault(named(key, asset, rules, where), []).append(key)
+    folders = () if packed is None else (packed,)
     return Table(
         tuple(shown),
-        {name: keys[0] for name, keys in owners.items() if len(keys) == 1},
+        {
+            name: keys[0]
+            for name, keys in owners.items()
+            if len(keys) == 1 and packed not in {name, keys[0]}
+        },
         tuple(
             f"assets {', '.join(keys)} share the name {name}; none is listed under it"
             for name, keys in owners.items()
             if len(keys) > 1
         ),
+        folders,
     )
 
 

@@ -12,6 +12,7 @@ from stacfs.config.limits import Limits
 from stacfs.errorlog import ErrorLog
 from stacfs.net.fetcher import Fetcher
 from stacfs.nodes.source import Source
+from stacfs.products.tree import Lister
 from stacfs.providers.builtins import BUILTINS
 from stacfs.providers.spec import Spec
 
@@ -24,6 +25,7 @@ def sources(
     *,
     zips: bool,
     rules: tuple[Rule, ...] = (),
+    tree: Lister | None = None,
 ) -> dict[str, Source]:
     """Return the providers by directory name.
 
@@ -38,6 +40,7 @@ def sources(
         log: The error log of the mount.
         zips: Whether the Copernicus Data Space shows on-demand zips.
         rules: The asset rename rules of the config, for every provider.
+        tree: Loads unpacked product trees of the Copernicus Data Space (§8.7).
 
     Returns:
         Directory name to provider.
@@ -50,6 +53,7 @@ def sources(
             "https" if spec == cdse else None,
             zips=zips and spec == cdse,
             rules=rules,
+            tree=tree if spec == cdse else None,
         )
         for spec in specs
     }

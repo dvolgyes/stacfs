@@ -1,6 +1,6 @@
 """Item directories: ``{p}/{coll}/{id}/`` (§3, §4.2, §7, §8.1)."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from errno import ENOENT
 from functools import cache
 
@@ -16,8 +16,10 @@ from stacfs.nodes.member import member
 from stacfs.nodes.mount import Mount
 from stacfs.nodes.nested import nested
 from stacfs.nodes.node import Node
+from stacfs.nodes.product import NAME, product
 from stacfs.nodes.ready import ready
 from stacfs.nodes.source import Source
+from stacfs.nodes.unpacked import unpacked
 from stacfs.nodes.vrt import vrt
 from stacfs.project.levels import LEVELS
 
@@ -46,11 +48,16 @@ def item(
     Raises:
         StacError: ``ENOENT`` for a name that does not exist.
     """
+    uuid = unpacked(source, doc)
     table = tabulate(
-        doc.get("assets"), (*source.rules, *source.spec.rules), where, zips=source.zips
+        doc.get("assets"),
+        (*source.rules, *source.spec.rules),
+        where,
+        zips=source.zips,
+        packed=NAME if uuid else None,
     )
     meta = source.projections.files(
-        doc, LEVEL, mount.names, taken=frozenset(table.files)
+        doc, LEVEL, mount.names, taken=frozenset((*table.files, *table.folders))
     )
     path = "/".join((*where, mount.names.name(str(doc.get("id", "")))))
     if not rest:
@@ -62,12 +69,16 @@ def item(
             known=lambda: {n: c for n, c in listed().items() if c is not None},
         )
     head = rest[0]
-    if head == "properties":
-        return nested(mount, doc.get(head), rest[1:])
-    if head == "assets":
-        return _asset(mount, source, doc, table.keys, rest[1:])
-    if head == "vrt" and table.keys:
-        return vrt(mount, doc, table.keys, rest[1:], f"/{path}")
+    below: dict[str, Callable[[], Node]] = {
+        "properties": lambda: nested(mount, doc.get(head), rest[1:]),
+        "assets": lambda: _asset(mount, source, doc, table.keys, rest[1:]),
+    }
+    if uuid:
+        below[NAME] = lambda: product(mount, source, uuid, rest[1:], f"/{path}/{NAME}")
+    if table.keys:
+        below["vrt"] = lambda: vrt(mount, doc, table.keys, rest[1:], f"/{path}")
+    if head in below:
+        return below[head]()
     if head in table.files and len(rest) == 1:
         found = fetched(mount, source, member(doc, table.files[head]))
         if found is not None:
@@ -89,6 +100,7 @@ def _entries(
     }
     if table.keys:
         first["vrt"] = Folder(tuple)
+    first |= dict.fromkeys(table.folders, Folder(tuple))
     data = {n: ready(mount, source, member(doc, k)) for n, k in table.files.items()}
     return first | data | {n: Blob(d) for n, d in meta.items() if n not in first}
 

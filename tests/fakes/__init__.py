@@ -23,6 +23,7 @@ from stacfs.nodes.node import Node
 from stacfs.nodes.resolve import resolve
 from stacfs.nodes.source import Source
 from stacfs.paths.parse import parse
+from stacfs.products.tree import Lister
 from stacfs.providers.spec import Spec
 from stacfs.query.model import Query
 from stacfs.results.registry import Results
@@ -154,6 +155,12 @@ def using(mount: Mount, backend: Backend) -> Mount:
     """Replace the backend of provider ``cdse``."""
     spec = mount.sources["cdse"].spec
     return replace(mount, sources=dict(mount.sources) | {"cdse": Source(spec, backend)})
+
+
+def with_tree(mount: Mount, tree: Lister) -> Mount:
+    """Give provider ``cdse`` a product tree."""
+    cdse = replace(mount.sources["cdse"], tree=tree)
+    return replace(mount, sources=dict(mount.sources) | {"cdse": cdse})
 
 
 def searches(mount: Mount) -> int:

@@ -912,11 +912,12 @@ The `copernicus_dataspace` rule:
   Any other href form gives no tree, and `Product.zip` is listed as usual.
   The decision uses the href only, so listing an item directory costs no request.
 - **Listing.** A tree directory at path `n1/…/nk` is listed with `GET https://download.dataspace.copernicus.eu/odata/v1/Products({uuid})/Nodes(n1)/…/Nodes(nk)/Nodes`, one request when the directory is first looked up or listed.
-  The listing needs no login, and stacfs sends no token with it.
+  The listing needs no login, and stacfs sends no token with it: listings go through a second fetcher that holds no credentials, with its own per-host request gate.
   The JSON key `result` holds the entries; an entry with `ChildrenNumber` above 0 is a directory, and other entries are files of size `ContentLength`.
   Listings are cached like catalog documents.
 - **Names.** Node names are untrusted catalog data.
-  A name that does not match `[A-Za-z0-9][A-Za-z0-9._-]{0,254}` is not listed, and the error log names the item; so a node name never needs encoding in the file name or in the OData key.
+  A name that does not match `[A-Za-z0-9][A-Za-z0-9._-]{0,254}` is not listed, and the error log gives the tree directory and the number of such entries, never the names; so a node name never needs encoding in the file name or in the OData key.
+  Entries without a non-negative integer `ContentLength` and `ChildrenNumber` are left out in the same way.
   Request URLs are built only from listed names, never from a name in a lookup.
 - **Reads.** A file reads `…/Nodes(n1)/…/Nodes(nk)/$value` with the bearer token of D30 on the download origin, and ranged reads (§8.2).
   The asset alternates of D30 have the same form and answer 206 (§19.1).

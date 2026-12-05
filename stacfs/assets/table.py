@@ -12,8 +12,10 @@ class Table:
     :ivar files: Data file name in the item directory to asset key; names
         that two assets share are left out.
     :ivar clashes: One error-log note per shared name.
+    :ivar folders: Directories shown in place of a data file (§8.7).
     """
 
     keys: tuple[str, ...]
     files: Mapping[str, str]
     clashes: tuple[str, ...]
+    folders: tuple[str, ...] = ()

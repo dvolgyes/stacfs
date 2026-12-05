@@ -41,6 +41,7 @@ from stacfs.fs.stacfs import Stacfs
 from stacfs.invalid import Invalid
 from stacfs.net.fetcher import Fetcher
 from stacfs.nodes.source import Source
+from stacfs.products.tree import tree
 from stacfs.providers.builtins import BUILTINS
 from stacfs.providers.spec import Spec
 from tests.fakes import Backend
@@ -224,11 +225,16 @@ def test_sources_read_cdse_data_through_https_alternates() -> None:
     fetcher = Fetcher(offline(), (), Net())
     specs = (BUILTINS["cdse"], BUILTINS["mpc"], Spec("own", "https://x.example/c.json"))
     rule = Rule(re.compile("B04"), "red.{ext}")
-    found = sources(specs, fetcher, Limits(), ErrorLog(), zips=True, rules=(rule,))
-    assert {n: (s.alternate, s.zips, s.rules) for n, s in found.items()} == {
-        "copernicus_dataspace": ("https", True, (rule,)),
-        "ms_planetary_computer": (None, False, (rule,)),
-        "own": (None, False, (rule,)),
+    lister = tree(lambda _: {"result": []}, ttl=1.0)
+    found = sources(
+        specs, fetcher, Limits(), ErrorLog(), zips=True, rules=(rule,), tree=lister
+    )
+    assert {
+        n: (s.alternate, s.zips, s.rules, s.tree is lister) for n, s in found.items()
+    } == {
+        "copernicus_dataspace": ("https", True, (rule,), True),
+        "ms_planetary_computer": (None, False, (rule,), False),
+        "own": (None, False, (rule,), False),
     }
 
 

@@ -19,9 +19,11 @@ from stacfs.invalid import Invalid
 from stacfs.net.window import Window
 from stacfs.nodes.folder import Folder
 from stacfs.nodes.mount import Mount
+from stacfs.products.tree import tree as products
 from stacfs.query.model import Query
 from stacfs.search.queries import Queries
-from tests.fakes import Backend, Remote, make, node
+from tests.fakes import Backend, Remote, make, node, with_tree
+from tests.product_test import LISTINGS, Fetch
 
 COLL = "/cdse/a%2Fb"
 ITEM = f"{COLL}/S2A_1"
@@ -86,10 +88,12 @@ class Tree:
     mount: Mount
     backends: tuple[Counting, ...]
     remote: Counted
+    fetch: Fetch
 
     def requests(self) -> int:
         """Return every request sent so far."""
-        return self.remote.calls + sum(b.calls for b in self.backends)
+        listings = len(self.fetch.asked)
+        return self.remote.calls + listings + sum(b.calls for b in self.backends)
 
 
 @pytest.fixture
@@ -100,7 +104,8 @@ def tree(tmp_path: Path) -> Tree:
 def grow(tmp_path: Path) -> Tree:
     """Build the counted mount with two written query directories."""
     remote = Counted()
-    base = make(tmp_path, remote=remote)
+    fetch = Fetch(LISTINGS)
+    base = with_tree(make(tmp_path, remote=remote), products(fetch, ttl=60.0))
     backends = {n: Counting() for n in base.sources}
     mount = replace(
         base,
@@ -119,7 +124,7 @@ def grow(tmp_path: Path) -> Tree:
             fh = ops.create(f"{path}/filter.json", 0o644, os.O_WRONLY)
             ops.write(None, data, 0, fh)
             ops.release(None, fh)
-    return Tree(ops, mount, tuple(backends.values()), remote)
+    return Tree(ops, mount, tuple(backends.values()), remote, fetch)
 
 
 def entries(ops: Stacfs, path: str) -> dict[str, dict[str, int]]:

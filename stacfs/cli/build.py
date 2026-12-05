@@ -26,6 +26,7 @@ from stacfs.net.fetcher import Fetcher
 from stacfs.net.guard import Guard
 from stacfs.net.transport import Guarded
 from stacfs.nodes.mount import Mount
+from stacfs.products.tree import tree
 from stacfs.providers.builtins import BUILTINS
 from stacfs.results.registry import Results
 from stacfs.search.queries import Queries
@@ -62,7 +63,13 @@ def build(plan: Plan, spool: Path, stack: ExitStack) -> Stacfs:
     fetcher = Fetcher(client, found, config.net)
     log = ErrorLog()
     providers = sources(
-        plan.specs, fetcher, config.limits, log, zips=plan.zips, rules=config.names
+        plan.specs,
+        fetcher,
+        config.limits,
+        log,
+        zips=plan.zips,
+        rules=config.names,
+        tree=tree(Fetcher(client, (), config.net).json, ttl=lifetimes.meta),
     )
     cache = config.limits.cache
     reader = Reader(

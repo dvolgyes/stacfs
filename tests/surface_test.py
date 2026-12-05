@@ -34,7 +34,7 @@ def errno(call: object) -> int:
 
 
 def names(ops: Stacfs, path: str) -> list[str]:
-    return [name for name, _, _ in ops.readdir_with_offset(path, 0, 0)][2:]
+    return [name for name, _, _ in ops.readdir(path, 0)][2:]
 
 
 def put(ops: Stacfs, data: bytes, flags: int = os.O_WRONLY | os.O_TRUNC) -> None:

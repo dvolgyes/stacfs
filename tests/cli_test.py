@@ -325,7 +325,7 @@ def test_main_mounts_with_defaults(tmp_path: Path, launched: Launched) -> None:
     assert code == 0, output
     [(ops, point, foreground, debug)] = launched.calls
     assert (point, foreground, debug) == (tmp_path / "mnt", True, False)
-    assert [e[0] for e in ops.readdir_with_offset("/", 0, 0)][2:] == [".stac", *ALL]
+    assert [e[0] for e in ops.readdir("/", 0)][2:] == [".stac", *ALL]
     assert json.loads(blob(ops, "/.stac/config.json"))["cdse_zip"] is False
     assert not any((tmp_path / "cache" / "mounts").iterdir())
 
@@ -344,7 +344,7 @@ def test_main_flags(tmp_path: Path, launched: Launched) -> None:
     assert code == 0, output
     [(ops, _, foreground, debug)] = launched.calls
     assert (foreground, debug) == (False, True)
-    names = [e[0] for e in ops.readdir_with_offset("/", 0, 0)][2:]
+    names = [e[0] for e in ops.readdir("/", 0)][2:]
     assert names == [
         ".stac",
         "copernicus_dataspace",

@@ -4,6 +4,7 @@ import os
 from collections.abc import Callable
 from errno import EACCES, EBADF, EINVAL, EISDIR, ENOTDIR
 from pathlib import PurePosixPath
+from stat import S_IFDIR
 from typing import ClassVar
 
 from stacfs._vendor.mfusepy import FuseOSError
@@ -32,6 +33,8 @@ class Stacfs(Surface):
 
     :ivar use_ns: Times are integer nanoseconds (mfusepy).
     :ivar flag_nullpath_ok: Callbacks by handle accept no path (mfusepy).
+    :ivar use_readdir_plus: Listings send the attributes of known entries
+        (the vendored mfusepy, D37).
     :ivar _mount: The mount state.
     :ivar _handles: Open files: the node and its inode number.
     :ivar _owner: The user and group IDs that own every entry.
@@ -41,6 +44,7 @@ class Stacfs(Surface):
 
     use_ns: ClassVar[bool] = True
     flag_nullpath_ok: ClassVar[bool] = True
+    use_readdir_plus: ClassVar[bool] = True
 
     _mount: Mount
     _handles: Handles[Opened]
@@ -100,16 +104,20 @@ class Stacfs(Surface):
             mtime = max(self._mtime, self._mount.queries.stamp(raw))
             return stat(*opened, self._owner, mtime)
 
-    def readdir_with_offset(self, path: str, offset: int, fh: int) -> list[Entry]:
-        """Return the entries of a directory after ``offset``.
+    def readdir(self, path: str, fh: int) -> list[Entry]:
+        """Return all entries of a directory, with the attributes of the known ones.
+
+        Every offset is ``0``: libfuse buffers the entries of one ``opendir``.
+        A known entry carries the attributes that ``getattr`` returns for it,
+        and libfuse answers ``READDIRPLUS`` with them; any other carries its
+        inode number only, and the kernel looks it up (§11).
 
         Args:
             path: The directory.
-            offset: The offset of the last entry already returned; ``0`` at first.
             fh: Unused; directories have no handles.
 
         Returns:
-            Name, inode, and offset of each entry.
+            Name, attributes, and offset of each entry.
 
         Raises:
             FuseOSError: ``ENOTDIR`` for a file; the errno of the lookup.
@@ -119,13 +127,27 @@ class Stacfs(Surface):
             node, number = lookup(self._mount, path)
             if not isinstance(node, Folder):
                 raise FuseOSError(ENOTDIR)
+            raw = PurePosixPath(path).parts[1:]
+            queries = self._mount.queries
+            mtime = max(self._mtime, queries.stamp(raw))
+            known = dict(node.known())
+            for name in queries.children(raw) if node.writable else ():
+                known.pop(name, None)
             base = path.rstrip("/")
-            entries = [(".", {"st_ino": number}, 1), ("..", {}, 2)]
-            entries += [
-                (name, {"st_ino": ino(f"{base}/{name}")}, index)
-                for index, name in enumerate(node.names(), start=3)
+            entries: list[Entry] = [
+                (".", {"st_mode": S_IFDIR, "st_ino": number}, 0),
+                ("..", {"st_mode": S_IFDIR}, 0),
             ]
-            return entries[offset:]
+            for name in node.names():
+                child = ino(f"{base}/{name}")
+                found = known.get(name)
+                attrs = (
+                    {"st_ino": child}
+                    if found is None
+                    else stat(found, child, self._owner, mtime)
+                )
+                entries.append((name, attrs, 0))
+            return entries
 
     def access(self, path: str, amode: int) -> int:
         """Check access: write only to the query surface, execute only to directories.

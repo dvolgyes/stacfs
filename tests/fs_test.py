@@ -41,7 +41,7 @@ def errno(call: object) -> int:
 
 
 def names(ops: Stacfs, path: str) -> list[str]:
-    return [name for name, _, _ in ops.readdir_with_offset(path, 0, 0)]
+    return [name for name, _, _ in ops.readdir(path, 0)]
 
 
 def read(ops: Stacfs, path: str, size: int, offset: int) -> bytes:
@@ -75,14 +75,25 @@ def test_inodes_are_stable_and_above_the_floor(ops: Stacfs) -> None:
     assert all(ino(f"/{n}") < 1 << 63 for n in range(2000))
 
 
-def test_listing_with_offsets(ops: Stacfs) -> None:
-    entries = ops.readdir_with_offset("/", 0, 0)
+def test_listing_is_buffered(ops: Stacfs) -> None:
+    entries = ops.readdir("/", 0)
     assert [name for name, _, _ in entries] == [".", "..", ".stac", "cdse", "nbs"]
-    assert [offset for _, _, offset in entries] == [1, 2, 3, 4, 5]
+    assert {offset for _, _, offset in entries} == {0}
+    assert entries[0][1] == {"st_mode": st.S_IFDIR, "st_ino": ino("/")}
     assert entries[3][1]["st_ino"] == ino("/cdse")
-    assert ops.readdir_with_offset("/", 3, 0) == entries[3:]
-    assert not ops.readdir_with_offset("/", 5, 0)
     assert "B04.tif" in names(ops, ITEM)
+
+
+def test_known_entries_carry_the_attributes_of_getattr(ops: Stacfs) -> None:
+    entries = ops.readdir("/", 0)[2:]
+    assert all("st_nlink" in attrs for _, attrs, _ in entries)
+    assert all(attrs == ops.getattr(f"/{n}", None) for n, attrs, _ in entries)
+
+
+def test_registered_children_are_looked_up(ops: Stacfs) -> None:
+    ops.mkdir("/?q=mine", 0o755)
+    attrs = {n: a for n, a, _ in ops.readdir("/", 0)}["?q=mine"]
+    assert attrs == {"st_ino": ino("/?q=mine")}
 
 
 def test_reads(ops: Stacfs) -> None:
@@ -106,7 +117,7 @@ def test_getattr_by_handle(ops: Stacfs) -> None:
     [
         (lambda o: o.getattr("/nope", None), ENOENT),
         (lambda o: o.getattr(f"{ITEM}/nope", None), ENOENT),
-        (lambda o: o.readdir_with_offset(TIF, 0, 0), ENOTDIR),
+        (lambda o: o.readdir(TIF, 0), ENOTDIR),
         (lambda o: o.open(ITEM, os.O_RDONLY), EISDIR),
         (lambda o: o.open(TIF, os.O_WRONLY), EROFS),
         (lambda o: o.open(TIF, os.O_RDWR), EROFS),
@@ -168,7 +179,7 @@ def test_unexpected_failure_is_logged_eio(tmp_path: Path) -> None:
 
     mount = using(make(tmp_path), Broken())
     ops = build(mount)
-    assert errno(lambda: ops.readdir_with_offset("/cdse/a%2Fb", 0, 0)) == EIO
+    assert errno(lambda: ops.readdir("/cdse/a%2Fb", 0)) == EIO
     log = mount.log.text()
     assert "/cdse/a%2Fb\tinternal error: ZeroDivisionError" in log
     assert errno(lambda: ops.getattr("/cdse/a%2Fb/nope", None)) == ENOENT
@@ -185,5 +196,5 @@ def test_statfs_and_destroy(tmp_path: Path) -> None:
 
 def test_domain_failure_is_logged_with_its_reason(tmp_path: Path) -> None:
     mount = using(make(tmp_path), Refusing())
-    assert errno(lambda: build(mount).readdir_with_offset("/cdse/a%2Fb", 0, 0)) == EIO
+    assert errno(lambda: build(mount).readdir("/cdse/a%2Fb", 0)) == EIO
     assert "/cdse/a%2Fb\tno search here" in mount.log.text()

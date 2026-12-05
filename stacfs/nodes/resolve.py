@@ -1,5 +1,6 @@
 """The node of a parsed path (§4.1)."""
 
+from dataclasses import replace
 from errno import ENOENT
 
 from stacfs.errors import StacError
@@ -31,8 +32,8 @@ def resolve(mount: Mount, location: Location) -> Node:
     if not (isinstance(found, Folder) and found.writable):
         return found
     listed = found.names
-    return Folder(
-        lambda: [*listed(), *mount.queries.children(location.raw)], writable=True
+    return replace(
+        found, names=lambda: [*listed(), *mount.queries.children(location.raw)]
     )
 
 
@@ -41,7 +42,14 @@ def _node(mount: Mount, location: Location) -> Node:
         return filtered(mount, location)
     parts = location.parts
     if not parts:
-        return Folder(lambda: [META, *mount.sources], writable=True)
+        return Folder(
+            lambda: [META, *mount.sources],
+            writable=True,
+            known=lambda: {
+                META: Folder(tuple),
+                **{n: Folder(tuple, writable=True) for n in mount.sources},
+            },
+        )
     if parts[0] != META:
         return provider(mount, parts[0], parts[1:])
     if len(parts) == 1:

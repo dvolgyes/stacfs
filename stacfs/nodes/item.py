@@ -18,7 +18,6 @@ from stacfs.nodes.nested import nested
 from stacfs.nodes.node import Node
 from stacfs.nodes.ready import ready
 from stacfs.nodes.source import Source
-from stacfs.project.files import files
 from stacfs.project.levels import LEVELS
 
 LEVEL = LEVELS["item"]
@@ -47,7 +46,9 @@ def item(
         StacError: ``ENOENT`` for a name that does not exist.
     """
     table = tabulate(doc.get("assets"), source.spec.rules, where, zips=source.zips)
-    meta = files(doc, LEVEL, mount.names, taken=frozenset(table.files))
+    meta = source.projections.files(
+        doc, LEVEL, mount.names, taken=frozenset(table.files)
+    )
     if not rest:
         path = "/".join((*where, mount.names.name(str(doc.get("id", "")))))
         for note in table.clashes:

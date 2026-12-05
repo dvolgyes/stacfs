@@ -1295,6 +1295,7 @@ Result sets report reasons in `status.json` (D11).
 | Cache | Key | Value | Bound |
 | -- | -- | -- | -- |
 | Object cache | `(provider, kind, id)` | Parsed STAC object, or its absence | TTL per kind: items `item_ttl_seconds` (3600), collections and catalog `meta_ttl_seconds` (300); LRU of 4096 objects per kind and provider |
+| Projection cache | Identity of a cached object, its directory kind, and the names taken by data files | The projected files of the object (§7); the entry keeps the object, so the identity cannot be reused | 16 MiB of projected bytes per provider, LRU |
 | Result-set cache | `(scope, query key)` | `ResultSet` | `result_ttl_seconds` (300), count-bounded LRU |
 | Block cache | `(url, block index)` | 64 KiB block | `block_cache_bytes` (128 MiB) LRU |
 | Size cache | `url` | Content length and range support | Long TTL |

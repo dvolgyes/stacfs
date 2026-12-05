@@ -19,7 +19,6 @@ from stacfs.nodes.pages import pages
 from stacfs.nodes.source import Source
 from stacfs.paths.page_name import page_name
 from stacfs.paths.reserved import NEXT, PAGES
-from stacfs.project.files import files
 from stacfs.project.levels import LEVELS
 
 LEVEL = LEVELS["collection"]
@@ -52,7 +51,7 @@ def collection(
     doc = source.backend.collection(cid)
     if doc is None:
         raise StacError(ENOENT, "")
-    meta = files(doc, LEVEL, mount.names)
+    meta = source.projections.files(doc, LEVEL, mount.names)
     if not rest:
         return Folder(
             lambda: list(_entries(mount, source, cid, doc, meta)),

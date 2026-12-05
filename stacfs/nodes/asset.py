@@ -12,7 +12,6 @@ from stacfs.nodes.mount import Mount
 from stacfs.nodes.node import Node
 from stacfs.nodes.ready import ready
 from stacfs.nodes.source import Source
-from stacfs.project.files import files
 from stacfs.project.levels import LEVELS
 
 LEVEL = LEVELS["asset"]
@@ -36,7 +35,7 @@ def asset(
         StacError: ``ENOENT`` for a name that does not exist.
     """
     data = f"data.{extension(doc.get('href'), doc.get('type'))}"
-    meta = files(doc, LEVEL, mount.names, taken=frozenset({data}))
+    meta = source.projections.files(doc, LEVEL, mount.names, taken=frozenset({data}))
     if not rest:
         return Folder(
             lambda: [*meta, "size", "access", data],

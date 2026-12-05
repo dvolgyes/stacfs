@@ -1,157 +1,19 @@
 """Nodes of the direct mapping: root, providers, collections, items, assets (§3, §4, §7, §8)."""
 
-from dataclasses import replace
 from errno import EIO, ENOENT
 from pathlib import Path
-from typing import IO
 
 import pytest
 
-from stacfs.backends.capabilities import Capabilities
-from stacfs.backends.cursor import Cursor
-from stacfs.backends.doc import Doc
-from stacfs.backends.page import Page
-from stacfs.config.search import Search
-from stacfs.data.blocks import Blocks
-from stacfs.data.reader import Reader
-from stacfs.data.spool import Spool
-from stacfs.errorlog import ErrorLog
 from stacfs.errors import StacError
-from stacfs.invalid import Invalid
-from stacfs.names.registry import Names
-from stacfs.net.window import Window
-from stacfs.nodes.blob import Blob
-from stacfs.nodes.folder import Folder
 from stacfs.nodes.mount import Mount
-from stacfs.nodes.node import Node
 from stacfs.nodes.payload import Payload
-from stacfs.nodes.resolve import resolve
-from stacfs.nodes.source import Source
-from stacfs.paths.parse import parse
-from stacfs.providers.spec import Spec
-from stacfs.query.model import Query
-from stacfs.results.registry import Results
-
-TIF = "https://data.example/x/B04.tif"
-ZIP = (
-    "https://download.dataspace.copernicus.eu/odata/v1/"
-    "Products(1765043e-0a90-53e1-b0ca-931e3dee10db)/$value"
-)
-DATA = bytes(range(256)) * 400
-
-ITEM: Doc = {
-    "type": "Feature",
-    "id": "S2A_1",
-    "bbox": [1, 2, 3, 4],
-    "properties": {"eo:cloud_cover": 12.4, "datetime": "2024-01-01T00:00:00Z"},
-    "assets": {
-        "B04": {
-            "href": TIF + "?sig=secret",
-            "type": "image/tiff",
-            "file:size": len(DATA),
-        },
-        "Product": {"href": ZIP, "type": "application/zip"},
-        "B08": {
-            "href": "s3://eodata/x/B08.jp2",
-            "alternate": {"https": {"href": TIF}},
-        },
-        "nohref": {"type": "image/png"},
-    },
-    "links": [],
-}
-COLL: Doc = {
-    "type": "Collection",
-    "id": "a/b",
-    "title": "T",
-    "summaries": {"gsd": [10]},
-    "assets": {"thumb": {"href": TIF, "type": "image/tiff"}},
-}
-
-
-class Backend:
-    """A source with one collection and two items."""
-
-    searches: int
-
-    def __init__(self) -> None:
-        self.searches = 0
-
-    def root(self) -> Doc:
-        return {"id": "root", "conformsTo": ["https://api.stacspec.org/v1.0.0/core"]}
-
-    def capabilities(self) -> Capabilities:
-        return Capabilities(core=True)
-
-    def collections(self) -> tuple[Doc, ...]:
-        return (COLL, {"id": "other", "title": "Nice"})
-
-    def collection(self, cid: str) -> Doc | None:
-        found: dict[str, Doc] = {"a/b": COLL, "other": {"id": "other"}}
-        return found.get(cid)
-
-    def item(self, cid: str, iid: str) -> Doc | None:
-        if cid != "a/b":
-            return None
-        found: dict[str, Doc] = {"S2A_1": ITEM, "title": ITEM | {"id": "title"}}
-        return found.get(iid)
-
-    def search(self, query: Query, cursor: Cursor | None) -> Page | Invalid:
-        self.searches += 1
-        return Page((ITEM, {"id": "title"}, {"id": ".hidden"}))
-
-
-class Remote:
-    """Answers ranges from ``DATA``."""
-
-    def read(self, url: str, window: Window) -> bytes | None:
-        assert url.startswith(TIF)
-        return DATA[window.start : window.stop]
-
-    def size(self, url: str) -> int | None:
-        return len(DATA)
-
-    def download(self, url: str, sink: IO[bytes], limit: int) -> int:
-        raise AssertionError(url)
+from tests.fakes import DATA, TIF, Refusing, cat, ls, make, node, using
 
 
 @pytest.fixture
 def mount(tmp_path: Path) -> Mount:
-    return make(tmp_path, zips=False)
-
-
-def make(tmp_path: Path, *, zips: bool) -> Mount:
-    remote = Remote()
-    reader = Reader(
-        remote,
-        Blocks.sized(1 << 20),
-        Spool(tmp_path, remote, size=1 << 20, largest=1 << 20),
-        ttl=60.0,
-    )
-    sources = {
-        "cdse": Source(
-            Spec("copernicus_dataspace", "https://x/", api=True), Backend(), "https"
-        ),
-        "nbs": Source(Spec("nbs", "https://y/", titles=True), Backend()),
-    }
-    meta = {"help.md": lambda: b"help\n"}
-    results = Results(Search(), ttl=60.0)
-    return Mount(sources, Names(), reader, meta, ErrorLog(), results, zips)
-
-
-def node(mount: Mount, path: str) -> Node:
-    return resolve(mount, parse(path, frozenset(mount.sources)))
-
-
-def ls(mount: Mount, path: str) -> list[str]:
-    found = node(mount, path)
-    assert isinstance(found, Folder), found
-    return list(found.names())
-
-
-def cat(mount: Mount, path: str) -> bytes:
-    found = node(mount, path)
-    assert isinstance(found, Blob), found
-    return found.data
+    return make(tmp_path)
 
 
 def test_root_and_meta(mount: Mount) -> None:
@@ -258,14 +120,6 @@ def test_ondemand_zip_with_the_flag(tmp_path: Path) -> None:
 
 
 def test_unlistable_collection_is_eio(mount: Mount) -> None:
-    class Refusing(Backend):
-        def search(self, query: Query, cursor: Cursor | None) -> Page | Invalid:
-            return Invalid("no search")
-
-    sources = dict(mount.sources) | {
-        "cdse": Source(Spec("cdse", "https://x/", api=True), Refusing())
-    }
-    other = replace(mount, sources=sources)
     with pytest.raises(StacError) as err:
-        ls(other, "/cdse/a%2Fb")
+        ls(using(mount, Refusing()), "/cdse/a%2Fb")
     assert err.value.code == EIO

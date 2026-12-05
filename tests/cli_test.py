@@ -41,7 +41,7 @@ from stacfs.net.fetcher import Fetcher
 from stacfs.nodes.source import Source
 from stacfs.providers.builtins import BUILTINS
 from stacfs.providers.spec import Spec
-from tests.nodes_test import Backend
+from tests.fakes import Backend
 
 ALL = (
     "copernicus_dataspace",

@@ -13,10 +13,9 @@ from stacfs.errors import StacError
 from stacfs.invalid import Invalid
 from stacfs.nodes.link import Link
 from stacfs.nodes.mount import Mount
-from stacfs.nodes.source import Source
 from stacfs.paths.reserved import RESULT_FILES
 from stacfs.query.model import Query
-from tests.nodes_test import ITEM, Backend, cat, ls, make, node
+from tests.fakes import ITEM, Backend, Refusing, cat, ls, make, node, searches, using
 
 COLL = "/cdse/a%2Fb"
 
@@ -34,24 +33,14 @@ class Paged(Backend):
         return Page(items, Cursor(offset=stop) if stop < 5 else None, 5, "exact")
 
 
-class Refusing(Backend):
-    def search(self, query: Query, cursor: Cursor | None) -> Page | Invalid:
-        return Invalid("no search here")
-
-
 @pytest.fixture
 def mount(tmp_path: Path) -> Mount:
-    return make(tmp_path, zips=False)
+    return make(tmp_path)
 
 
 @pytest.fixture
 def paged(tmp_path: Path) -> Mount:
-    return using(make(tmp_path, zips=False), Paged())
-
-
-def using(mount: Mount, backend: Backend) -> Mount:
-    spec = mount.sources["cdse"].spec
-    return replace(mount, sources=dict(mount.sources) | {"cdse": Source(spec, backend)})
+    return using(make(tmp_path), Paged())
 
 
 def link(mount: Mount, path: str) -> str:
@@ -79,18 +68,16 @@ def test_collection_query_lists_files_then_links(mount: Mount) -> None:
 
 def test_status_sends_nothing_before_execution(mount: Mount) -> None:
     base = f"{COLL}/?q=mine:limit=1"
-    backend = mount.sources["cdse"].backend
-    assert isinstance(backend, Backend)
-    before = backend.searches
+    before = searches(mount)
     state = json.loads(cat(mount, f"{base}/status.json"))
     assert state["state"] == "pending"
     assert state["name"] == "mine"
     assert json.loads(cat(mount, f"{base}/filter.json"))["limit"] == 1
-    assert backend.searches == before
+    assert searches(mount) == before
     cat(mount, f"{base}/results.geojson")
     assert json.loads(cat(mount, f"{base}/status.json"))["state"] == "ok"
     cat(mount, f"{base}/context.json")
-    assert backend.searches == before + 1
+    assert searches(mount) == before + 1
 
 
 def test_provider_and_root_scope(mount: Mount) -> None:
@@ -153,13 +140,11 @@ def test_failures(mount: Mount) -> None:
 
 
 def test_listed_page_directories_resolve_without_requests(paged: Mount) -> None:
-    backend = paged.sources["cdse"].backend
-    assert isinstance(backend, Backend)
     assert ls(paged, f"{COLL}/@page") == ["0001", "0002", "0003"]
-    before = backend.searches
+    before = searches(paged)
     node(paged, f"{COLL}/@page/0002")
     node(paged, f"{COLL}/@page/0003")
-    assert backend.searches == before
+    assert searches(paged) == before
     assert ls(paged, f"{COLL}/@page/0003") == ["S2A_4", "@prev"]
 
 
@@ -170,7 +155,7 @@ def test_unknown_count_lists_one_page_ahead_without_growing(tmp_path: Path) -> N
             assert isinstance(found, Page)
             return replace(found, matched=None, kind="unknown")
 
-    mount = using(make(tmp_path, zips=False), Unknown())
+    mount = using(make(tmp_path), Unknown())
     assert ls(mount, f"{COLL}/@page") == ["0001", "0002"]
     node(mount, f"{COLL}/@page/0002")
     assert ls(mount, f"{COLL}/@page") == ["0001", "0002"]

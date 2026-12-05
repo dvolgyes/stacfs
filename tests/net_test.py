@@ -58,7 +58,9 @@ class Ok(http.server.BaseHTTPRequestHandler):
 @pytest.fixture
 def local() -> Iterator[int]:
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Ok)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+    )
     thread.start()
     yield server.server_address[1]
     server.shutdown()

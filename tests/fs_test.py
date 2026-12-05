@@ -2,7 +2,6 @@
 
 import os
 import stat as st
-from dataclasses import replace
 from errno import EACCES, EBADF, EINVAL, EIO, EISDIR, ENOENT, ENOTDIR, EROFS
 from pathlib import Path
 
@@ -15,9 +14,8 @@ from stacfs.fs.ino import FLOOR, ino
 from stacfs.fs.stacfs import Stacfs
 from stacfs.invalid import Invalid
 from stacfs.nodes.mount import Mount
-from stacfs.nodes.source import Source
 from stacfs.query.model import Query
-from tests.nodes_test import DATA, Backend, make
+from tests.fakes import DATA, Backend, Refusing, make, using
 
 ITEM = "/cdse/a%2Fb/S2A_1"
 TIF = f"{ITEM}/B04.tif"
@@ -26,7 +24,7 @@ MTIME = 1_700_000_000_000_000_000
 
 @pytest.fixture
 def ops(tmp_path: Path) -> Stacfs:
-    return build(make(tmp_path, zips=False))
+    return build(make(tmp_path))
 
 
 def build(mount: Mount, closed: list[str] | None = None) -> Stacfs:
@@ -160,9 +158,7 @@ def test_unexpected_failure_is_logged_eio(tmp_path: Path) -> None:
         def search(self, query: Query, cursor: Cursor | None) -> Page | Invalid:
             raise ZeroDivisionError
 
-    mount = make(tmp_path, zips=False)
-    spec = mount.sources["cdse"].spec
-    mount = replace(mount, sources={"cdse": Source(spec, Broken())})
+    mount = using(make(tmp_path), Broken())
     ops = build(mount)
     assert errno(lambda: ops.readdir_with_offset("/cdse/a%2Fb", 0, 0)) == EIO
     log = mount.log.text()
@@ -173,19 +169,13 @@ def test_unexpected_failure_is_logged_eio(tmp_path: Path) -> None:
 
 def test_statfs_and_destroy(tmp_path: Path) -> None:
     closed: list[str] = []
-    ops = build(make(tmp_path, zips=False), closed)
+    ops = build(make(tmp_path), closed)
     assert ops.statfs("/")["f_bsize"] == 4096
     ops.destroy("/")
     assert closed == ["x"]
 
 
 def test_domain_failure_is_logged_with_its_reason(tmp_path: Path) -> None:
-    class Refusing(Backend):
-        def search(self, query: Query, cursor: Cursor | None) -> Page | Invalid:
-            return Invalid("no search here")
-
-    mount = make(tmp_path, zips=False)
-    spec = mount.sources["cdse"].spec
-    mount = replace(mount, sources={"cdse": Source(spec, Refusing())})
+    mount = using(make(tmp_path), Refusing())
     assert errno(lambda: build(mount).readdir_with_offset("/cdse/a%2Fb", 0, 0)) == EIO
     assert "/cdse/a%2Fb\tno search here" in mount.log.text()

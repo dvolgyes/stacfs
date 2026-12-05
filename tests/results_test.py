@@ -27,7 +27,7 @@ from stacfs.results.progress import Progress
 from stacfs.results.resultset import ResultSet
 from stacfs.results.status import status
 from stacfs.results.tsv import tsv
-from tests.nodes_test import Backend
+from tests.fakes import Backend
 
 QUERY = Query(limit=None)
 
@@ -262,48 +262,57 @@ def test_outcome_states_and_counts() -> None:
     ]
 
 
-def test_result_files() -> None:
-    first = Page(
-        (doc(0, **{"datetime": "2024-01-01T00:00:00Z", "eo:cloud_cover": 3.5}),),
-        None,
-        1,
-        "exact",
-    )
-    done = outcome(("pc", Progress(pages=(first,), executed=0.0)))
-    assert count(done) == b"1\n"
-    lines = tsv(done).decode().splitlines()
-    assert lines[0].split("\t")[:5] == [
+FIRST = Page(
+    (doc(0, **{"datetime": "2024-01-01T00:00:00Z", "eo:cloud_cover": 3.5}),),
+    None,
+    1,
+    "exact",
+)
+DONE = outcome(("pc", Progress(pages=(FIRST,), executed=0.0)))
+
+
+def test_count_is_the_match_or_unknown() -> None:
+    assert count(DONE) == b"1\n"
+    assert count(outcome(("pc", Progress(pages=(page(0),))))) == b"unknown\n"
+
+
+def test_tsv_has_a_header_then_ranked_rows() -> None:
+    header, row = tsv(DONE).decode().splitlines()
+    assert header.split("\t")[:5] == [
         "rank",
         "provider",
         "collection",
         "id",
         "datetime",
     ]
-    assert lines[1].split("\t")[:6] == [
-        "1",
-        "pc",
-        "c",
-        "i0",
-        "2024-01-01T00:00:00Z",
-        "3.5",
-    ]
-    assert json.loads(context(done)) == {
+    assert row.split("\t")[:6] == ["1", "pc", "c", "i0", "2024-01-01T00:00:00Z", "3.5"]
+
+
+def test_context_and_geojson() -> None:
+    assert json.loads(context(DONE)) == {
         "matched": 1,
         "matched_kind": "exact",
         "returned": 1,
         "limit": None,
     }
-    assert json.loads(geojson(done))["features"][0]["id"] == "i0"
-    state = json.loads(status(done))
+    assert json.loads(geojson(DONE))["features"][0]["id"] == "i0"
+
+
+def test_status_of_a_done_query() -> None:
+    state = json.loads(status(DONE))
     assert state["state"] == "ok"
     assert state["executed_at"] == "1970-01-01T00:00:00Z"
     assert state["request"]["providers"] == {"pc": "ok"}
     assert state["error"] is None
-    failed = json.loads(
-        status(outcome(("pc", Progress(failure=Failure(EIO, "x", 500)))))
-    )
-    assert failed["error"] == {"provider": "pc", "message": "x", "status": 500}
-    assert count(outcome(("pc", Progress(pages=(page(0),))))) == b"unknown\n"
+
+
+def test_status_names_the_failing_provider() -> None:
+    failed = outcome(("pc", Progress(failure=Failure(EIO, "x", 500))))
+    assert json.loads(status(failed))["error"] == {
+        "provider": "pc",
+        "message": "x",
+        "status": 500,
+    }
 
 
 def test_tsv_cells_are_clean() -> None:

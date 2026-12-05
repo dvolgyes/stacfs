@@ -17,11 +17,11 @@ Decision states used in this document:
 
 | ID | Decision | State | Section |
 | -- | -- | -- | -- |
-| D1 | Queries are accepted in two forms: encoded in the path (`q/key=value/...`) and as a written `query.json`. Both forms resolve to the same result set. | DECIDED | §6, [ADR-0001](docs/adr/0001-query-interface.md) |
+| D1 | Queries are accepted in two forms: encoded in the path and as a written JSON filter. Both forms resolve to the same result set. D25 revises the syntax of both forms. | DECIDED | §6, [ADR-0001](docs/adr/0001-query-interface.md) |
 | D2 | Asset data is read only through the mount. Generated VRT files reference mount paths. The agent never receives pre-signed URLs, `/vsicurl/` paths, or credentials. | DECIDED | §8 |
 | D3 | Mount with `ro=False`. Every mutating callback returns `EROFS` except the named-query surface. | ADOPTED (required by D1) | §10 |
 | D4 | One `ResultSet` abstraction for collection listings and all query scopes. Forward-only cursor pagination. No `page_N` directories. | ADOPTED (fixes random-access paging defect) | §5 |
-| D5 | One canonical directory per item: `/{cat}/collections/{coll}/items/{id}/`. Result sets contain symlinks whose targets are computed, not written by hand. | ADOPTED (fixes broken symlink targets) | §4.3 |
+| D5 | One canonical directory per item: `/{provider}/{coll}/{id}/` (D24). Query directories contain symlinks to it whose targets are computed, not written by hand. | ADOPTED (fixes broken symlink targets) | §4.3 |
 | D6 | One reversible encoding for every name that comes from catalog data. | ADOPTED (fixes name collisions) | §4.2 |
 | D7 | Credentials bind to URL prefixes, not to catalogs. | ADOPTED (security) | §9.2 |
 | D8 | URLs taken from catalog JSON pass a scheme and host policy before any fetch. | ADOPTED (security) | §9.3 |
@@ -39,22 +39,28 @@ Decision states used in this document:
 | D20 | Pages are reached only through server `next` links. stacfs never sends a page number. A `next` link is followed only when its origin is the origin of the API URL. | ADOPTED (fixes the Planetary Computer paging defect: the server ignores `?page=`, so every page returned page 1) | §5.1, §14 |
 | D21 | Time-limited asset tokens (Planetary Computer SAS) are a credential type. stacfs obtains them, caches them per storage container, refreshes them before expiry, and adds them to the request URL at request time only. | ADOPTED (fixes unreadable Planetary Computer assets: unsigned reads fail with HTTP 409) | §9.2, §9.4 |
 | D22 | Correctness before traffic. A response becomes file bytes only when it is verifiably the requested bytes: a 206 must match its `Content-Range`, a 200 must be a body status from the requested origin or a non-HTML cross-origin redirect. Anything else is an error, never data. A server that ignores Range is read in full once, up to a size limit. | ADOPTED (fixes silent corruption: a USGS LandsatLook asset read returned the HTML of a login page as image bytes) | §8.2, §12, §19.1 |
+| D23 | Providers. Built-in providers (first: `ms_planetary_computer`) are enabled by default; each has a flag pair `--provider-{flag}` / `--no-provider-{flag}`. The operator adds providers with the repeatable option `--map NAME=TARGET`. Queries work the same for every provider. | DECIDED | §3.1 |
+| D24 | No fixed `collections/` or `items/` levels: the canonical path of an item is `/{provider}/{coll}/{id}/`. | DECIDED | §3, §4 |
+| D25 | Query directories `?q=EXPR`, with the alias `?search=EXPR`, at any directory level above items. A query directory filters everything below it; nested query directories combine with AND. An optional `NAME:` prefix labels a query and does not change its results. Each query directory shows its filter in `filter.json`. A query directory keeps the name that the user typed. Replaces `q/…` and `search/{name}/`. | DECIDED | §6, [ADR-0002](docs/adr/0002-query-directories.md) |
+| D26 | Every STAC document is normalized when loaded: each href becomes absolute. A local file can be the root of a `--map` provider, but no href can refer to a local file; such hrefs are removed. | DECIDED | §9.3 |
+| D27 | Asset data files are named after the asset, `{key}.{ext}` (for example `B04.tif`), directly in the item directory. Trusted rename rules (built-in per provider, or in the config) can change the name. | DECIDED (rule format ADOPTED) | §8.1 |
+| D28 | Above the item level, a filter selects collections only by `collections` and by the collection extent (`bbox`, `datetime`). Property filters, `ids`, and CQL2 apply to items only. | ADOPTED (follows D25; listing a provider then needs no search per collection) | §6.5 |
 
 ---
 
 ## 1. Purpose and scope
 
-stacfs mounts one or more STAC catalogs as a POSIX directory tree for AI agents.
-It supports dynamic STAC APIs and static STAC catalogs.
+stacfs mounts one or more STAC catalogs, called providers (§3.1), as a POSIX directory tree for AI agents.
+It supports dynamic STAC APIs and static STAC catalogs, remote or in a local file.
 The agent reads small text files to discover and select data, and reads pixels through the mount.
 The agent never handles credentials.
 
 **Primary use:** direct mapping.
-The agent goes from catalog to collection to item to asset, and reads pixel windows with GDAL or rasterio on mount paths.
+The agent goes from provider to collection to item to asset file, for example `/ms_planetary_computer/sentinel-2-l2a/{id}/B04.tif`, and reads pixel windows with GDAL or rasterio on mount paths.
 This path needs no query state.
 
 **Secondary use:** queries.
-The agent selects items by space, time, and properties through path-encoded queries or `query.json` (D1).
+The agent selects items by space, time, and properties through query directories (`?q=…`) at any level, or through a written `filter.json` (D1, D25).
 
 **Non-goals:**
 
@@ -80,18 +86,21 @@ No tree is built eagerly, because catalogs contain millions of items.
 ```mermaid
 graph TD
     cli[cli.py: mount boundary, mfusepy] --> fs[filesystem.py: callbacks]
+    cli --> providers[providers.py: built-ins, config, --map]
     fs --> paths[paths.py: path to Location]
     fs --> nodes[nodes.py: Location to node]
     paths --> names[names.py: name encoding]
     paths --> query[query.py: query model]
     nodes --> project[project.py: JSON projection]
     nodes --> rs[resultset.py: result sets]
-    nodes --> search[search.py: named queries]
+    nodes --> search[search.py: query registry]
     nodes --> assets[assets.py: data proxy]
+    nodes --> assetnames[assetnames.py: asset file names]
     nodes --> vrt[vrt.py: VRT generation]
     rs --> query
     rs --> backends[backends/: API and static]
     search --> query
+    backends --> normalize[normalize.py: absolute hrefs, local hrefs removed]
     backends --> fetch[fetch.py: transport]
     assets --> fetch
     fetch --> policy[policy.py: URL policy and credentials]
@@ -117,43 +126,104 @@ Dependency rules:
 /
 ├── .stac/
 │   ├── config.json            resolved config, secrets redacted (§9.5)
-│   ├── catalogs.json          catalogs and connection status
-│   ├── help.md                path grammar, query keys, write rules
+│   ├── providers.json         providers, their source and kind, connection status
+│   ├── help.md                path grammar, query keys, shell quoting, write rules
 │   └── errors.log             last N errors (D12)
-├── q/...                      global path query, all catalogs (§6.2)
-├── search/{name}/             global named query (§6.3)
-└── {cat}/
-    ├── catalog.json           root catalog object
+├── ?q=EXPR/                   query directory over all providers (§6)
+└── {provider}/                built-in or mapped provider (§3.1)
+    ├── catalog.json           root object, normalized (§9.3)
     ├── conformance.txt        API only: one conformance class per line
     ├── queryables.json        API only, when the server offers it
-    ├── collections/
-    │   └── {coll}/
-    │       ├── collection.json         full object; projection files (§7)
-    │       ├── summaries/{key}
-    │       ├── queryables.json         API only, when offered
-    │       ├── items/
-    │       │   └── {id}/               canonical item directory (§4.3)
-    │       │       ├── item.json       full object; projection files (§7)
-    │       │       ├── properties/{key}
-    │       │       ├── assets/{key}/
-    │       │       │   ├── asset.json
-    │       │       │   ├── href        redacted (§8.6)
-    │       │       │   ├── type
-    │       │       │   ├── roles.json
-    │       │       │   ├── size        bytes, when known
-    │       │       │   ├── access      range | spool, with notes (§8.2)
-    │       │       │   └── data.{ext}  byte-exact proxy (§8.1)
-    │       │       └── vrt/
-    │       │           ├── true_color.vrt
-    │       │           └── {k1}+{k2}+....vrt   resolvable, not listed (§8.5)
-    │       ├── q/...                   collection path query
-    │       └── search/{name}/          collection named query
-    ├── q/...                           catalog path query
-    └── search/{name}/                  catalog named query
+    ├── ?q=EXPR/               query directory over this provider
+    └── {coll}/
+        ├── collection.json    full object; projection files (§7)
+        ├── summaries/{key}
+        ├── assets/{key}/      collection assets, same files as item assets
+        ├── queryables.json    API only, when offered
+        ├── ?q=EXPR/           query directory over this collection
+        └── {id}/              canonical item directory (§4.3)
+            ├── item.json      full object; projection files (§7)
+            ├── properties/{key}
+            ├── {name}.{ext}   asset data, for example B04.tif (§8.1)
+            ├── assets/{key}/
+            │   ├── asset.json
+            │   ├── href       redacted (§8.6)
+            │   ├── type
+            │   ├── roles.json
+            │   ├── size       bytes, when known
+            │   ├── access     range | spool, with notes (§8.2)
+            │   └── data.{ext} same bytes as {name}.{ext}; always present
+            └── vrt/
+                ├── true_color.vrt
+                └── {k1}+{k2}+....vrt   resolvable, not listed (§8.5)
 ```
 
+`?search=EXPR` is an alias of `?q=EXPR` everywhere (D25).
+A query directory contains:
+
+```
+?q=[NAME:]EXPR/
+├── filter.json        the filter in effect here (§6.2, §6.3)
+├── status.json  count.txt  context.json  results.tsv  results.geojson   (§5.2)
+├── ?q=EXPR2/          nested query directory, AND-combined (§6.5)
+└── the filtered children of the directory that contains the query directory:
+      at root:        {provider}/   filtered provider views
+      at provider:    {coll}/       filtered collection views
+      at collection:  {id}          symlinks to canonical item directories (§4.3)
+```
+
+Example: Sentinel-2 items over Berlin with less than 20 % cloud cover.
+
+```
+/?q=berlin:bbox=13.2,52.4,13.6,52.6/ms_planetary_computer/sentinel-2-l2a/?q=eo:cloud_cover@lt=20/
+└── S2B_MSIL2A_…  ->  ../../../../ms_planetary_computer/sentinel-2-l2a/S2B_MSIL2A_…
+```
+
+Removed relative to the previous revision (D24, D25):
+`collections/`, `items/`, `q/…`, `search/{name}/`, and `query.json` (replaced by `filter.json`).
 Removed relative to `stacfs.md`:
-`.catalog/` (its files move to `{cat}/`), `items/page_N/`, `items/.pagination/`, `browse/` (D16), `.warning` sibling files (replaced by `access`), and `search_schema.json` (§6.4).
+`.catalog/` (its files move to `{provider}/`), `items/page_N/`, `items/.pagination/`, `browse/` (D16), `.warning` sibling files (replaced by `access`), and `search_schema.json` (§6.4).
+
+### 3.1 Providers (D23)
+
+A provider is one STAC root mounted at `/{provider}/`.
+Providers come from three sources:
+
+1. **Built-in providers.**
+   A built-in provider is a record compiled into stacfs: name, root URL, credential rules (§9.2), and asset rename rules (§8.1).
+   Each built-in provider is enabled by default.
+   `--no-provider-{flag}` removes it from the namespace, and stacfs then sends no request to it.
+
+   | Name | Flag | Root | Credentials | Asset names |
+   | -- | -- | -- | -- | -- |
+   | `ms_planetary_computer` | `--provider-mpc` / `--no-provider-mpc` | `https://planetarycomputer.microsoft.com/api/stac/v1` | Anonymous SAS token per storage container (D21); subscription key optional | `{key}.{ext}` |
+
+   Further built-in providers are an open question (Q8).
+   A Planetary Computer collection that advertises `msft:requires_account` counts as account-protected only when a read with an anonymous token fails (observed 2026-12-05: `sentinel-1-rtc` advertises it, and an anonymous token reads its data).
+
+2. **Mapped providers:** `--map NAME=TARGET`, repeatable.
+   `TARGET` is one of:
+
+   - an `https` or `http` URL of a STAC API landing page, or of a static Catalog or Collection document;
+   - an `s3`, `gs`, or `az` URL of a static Catalog or Collection document;
+   - a local file path (absolute, relative to the working directory at mount, or a `file` URL) of a static Catalog or Collection document.
+     A local document cannot refer to other local files (D26, §9.3).
+
+3. **Config providers:** entries under `providers:` in the config file, with the same `name` and `target` fields as `--map`.
+
+Rules:
+
+- A provider name must be unchanged by `encode` (§4.2) and must not start with `.` or `?`.
+  Names are case-sensitive; built-in names are lowercase.
+- Two enabled providers with the same name stop the mount with an error.
+  This includes a mapped provider that has the name of an enabled built-in provider.
+- The kind of a mapped provider is detected on the first access, from its root document:
+  a document whose `conformsTo` lists STAC API Core selects the API backend; a Catalog or Collection selects the static backend.
+  A Collection root is a provider with exactly one collection, so every provider has the same path depth.
+  Any other root type fails the provider with `EIO`, with the reason in `/.stac/providers.json` and the error log.
+- A static provider lists every collection reachable through child links, at any depth, as one flat list (§14).
+  When two collections have the same ID, the first in breadth-first order wins; the error log names the others.
+- Queries work on every provider: API providers evaluate them on the server where possible, static providers locally (§5.4).
 
 ---
 
@@ -161,28 +231,45 @@ Removed relative to `stacfs.md`:
 
 ### 4.1 Grammar
 
-| Path | Location |
+A segment that starts with `?q=` or `?search=` is a **query segment** (§6.2).
+All other segments are **object segments**.
+The object segments of a path, in order, form its **canonical path**, which must match this table:
+
+| Canonical path | Location |
 | -- | -- |
 | `/` | `Root` |
 | `/.stac/{file}` | `MetaFile(file)` |
-| `/{cat}` | `CatalogRoot(cat)` |
-| `/{cat}/{catalog.json,conformance.txt,queryables.json}` | `CatalogFile(cat, file)` |
-| `/{cat}/collections` | `CollectionsDir(cat)` |
-| `/{cat}/collections/{coll}` | `CollectionDir(cat, coll)` |
-| `/{cat}/collections/{coll}/{file}` | `ObjectFile(collection, path)` |
-| `/{cat}/collections/{coll}/items` | `ItemsDir(cat, coll)` |
-| `/{cat}/collections/{coll}/items/{id}/...` | `ItemDir` / `ObjectFile(item, path)` / `AssetDir` / `AssetFile` / `VrtFile` |
-| `{scope}/q/{seg}/.../{seg}` | `QueryDir(scope, segments)` |
-| `{scope}/q/{seg}/.../{file}` | `ResultFile(scope, segments, file)` |
-| `{scope}/q/{seg}/.../items/...` | `ResultLink(scope, segments, ref)` |
-| `{scope}/search` | `SearchRoot(scope)` |
-| `{scope}/search/{name}` | `NamedQueryDir(scope, name)` |
-| `{scope}/search/{name}/{file}` | `NamedQueryFile(scope, name, file)` |
-| `{scope}/search/{name}/items/...` | `ResultLink(scope, named=name, ref)` |
+| `/{p}` | `ProviderDir(p)` |
+| `/{p}/{catalog.json,conformance.txt,queryables.json}` | `ProviderFile(p, file)` |
+| `/{p}/{coll}` | `CollectionDir(p, coll)` |
+| `/{p}/{coll}/{file}`, `/{p}/{coll}/summaries/{key}`, `/{p}/{coll}/assets/{key}/{file}` | `ObjectFile(collection, path)` / `AssetFile` |
+| `/{p}/{coll}/{id}` | `ItemDir(p, coll, id)` |
+| `/{p}/{coll}/{id}/...` | `ObjectFile(item, path)` / `AssetDataFile` / `AssetDir` / `AssetFile` / `VrtFile` |
 
-`{scope}` is `/` (global), `/{cat}` (catalog), or `/{cat}/collections/{coll}` (collection).
-Any path that does not match the grammar resolves to `ENOENT`.
+In `/{p}/{coll}/{x}`, `x` is a fixed or projected entry of the collection when one has that name, and otherwise an item ID ("reserved names win", §4.2).
+
+Query segments may appear after `/`, after `/{p}`, and after `/{p}/{coll}`, any number of times, also directly after each other.
+They form the query chain of the path.
+
+| Path | Location |
+| -- | -- |
+| `{container}/{qseg}` | `QueryDir(scope, chain)` |
+| `{container}/{qseg}/{file}`, `file` a result-set file (§5.2) | `ResultFile(scope, chain, file)` |
+| `{chain path}/{p}` or `{chain path}/{p}/{coll}` | `ViewDir(canonical, chain)`: filtered children only |
+| `{chain path}/{p}/{coll}/{id}` | `ResultLink(canonical, chain)` |
+
+`{container}` is a path that resolves to `Root`, `ProviderDir`, `CollectionDir`, `QueryDir`, or `ViewDir`.
+`scope` is the canonical path of the container: root, provider, or collection.
+A `ViewDir` lists only the filtered children and nested query directories; the metadata files stay in the canonical directory.
+
+These paths resolve to `ENOENT`:
+
+- a query segment inside `.stac` or below an item;
+- a path that continues below a `ResultLink` (the kernel follows the symlink and never sends such a path);
+- any canonical path outside the table.
+
 Existence of the referenced objects is checked by the node layer, not by the parser.
+The parser needs the set of provider names, which is fixed at mount; it performs no I/O.
 
 ### 4.2 Name encoding (D6)
 
@@ -193,7 +280,8 @@ One function pair, `encode(name)` and `decode(name)` in `names.py`, converts the
 
 - `%` (the escape character itself),
 - `/` and NUL (invalid in POSIX names),
-- a leading `.` (prevents `.`, `..`, and hidden names).
+- a leading `.` (prevents `.`, `..`, and hidden names),
+- a leading `?` (prevents names that look like query segments).
 
 Colons are valid in Linux file names, so `eo:cloud_cover` stays `eo:cloud_cover`.
 The earlier `:` → `__` mapping is dropped, because it cannot be reversed.
@@ -202,32 +290,45 @@ If an encoded name exceeds 255 bytes, `encode` returns its first 200 bytes, then
 `names.py` records the long name when it lists it.
 A lookup of a hashed name that was never listed resolves to `ENOENT`.
 
-Catalog names come from the trusted config.
-`config.py` rejects catalog names that `encode` would change.
+Provider names come from the built-in records, the config, or `--map` (§3.1).
+`providers.py` rejects provider names that `encode` would change.
 
 **Reserved names win.**
-In a directory that mixes fixed entries and projected keys, a key that equals a fixed entry name is not projected; it stays readable in the full JSON file.
+A directory can mix fixed entries, projected keys, asset data files, and child IDs.
+On a name conflict, the earlier kind in this order wins:
+
+| Directory | Precedence |
+| -- | -- |
+| Provider | fixed files (`catalog.json`, `conformance.txt`, `queryables.json`), then collection IDs |
+| Collection | fixed entries (`collection.json`, `summaries`, `assets`, `queryables.json`), then projected keys, then item IDs |
+| Item | fixed entries (`item.json`, `properties`, `assets`, `vrt`), then asset data files, then projected keys |
+| Query directory | `filter.json` and result-set files, then nested query directories, then children |
+
+A projected key that loses stays readable in the full JSON file.
+An asset data file that loses stays readable as `assets/{key}/data.{ext}`.
+An item ID that loses to a collection entry stays reachable through a query directory, which holds no metadata entries: `/{p}/{coll}/?q=ids={id}/{id}`.
 
 ### 4.3 Canonical items and symlinks (D5)
 
-Each item has exactly one canonical directory: `/{cat}/collections/{coll}/items/{id}/`.
+Each item has exactly one canonical directory: `/{provider}/{coll}/{id}/` (D24).
 
-A result set's `items/` directory contains symlinks to canonical directories.
-Its layout follows the scope, because STAC item IDs are unique only within a collection:
-
-| Scope | Link path inside the result set |
-| -- | -- |
-| collection | `items/{id}` |
-| catalog | `items/{coll}/{id}` |
-| global | `items/{cat}/{coll}/{id}` |
+Below a query segment, every item is a symlink to its canonical directory.
+The link keeps the provider and collection levels, because STAC item IDs are unique only within a collection:
+a query at root scope lists `{provider}/{coll}/{id}`, at provider scope `{coll}/{id}`, at collection scope `{id}`.
 
 The symlink target is computed as `posixpath.relpath(canonical_dir, posixpath.dirname(link_path))`.
-The depth varies with the number of query segments, so no target is written by hand.
-Example: from `/{cat}/collections/{coll}/q/bbox=…/items/{id}` the target is `../../../items/{id}`.
+The depth varies with the number and position of query segments, so no target is written by hand.
+Examples:
 
-The collection `items/` directory resolves any ID on lookup.
-Its listing shows the first `browse_limit` items (default 100) of the collection's default result set (§5) in server order.
-More items are reachable through `q/limit=N/`.
+| Link | Target |
+| -- | -- |
+| `/{p}/{coll}/?q=A/{id}` | `../{id}` |
+| `/?q=A/{p}/{coll}/{id}` | `../../../{p}/{coll}/{id}` |
+| `/?q=A/{p}/{coll}/?q=B/{id}` | `../../../../{p}/{coll}/{id}` |
+
+A collection directory resolves any item ID on lookup.
+Its listing shows the first `browse_limit` items (default 100) of the collection's default result set (§5) in server order, after its metadata entries.
+More items are reachable through `?q=limit=N`.
 
 By-ID resolution:
 
@@ -242,8 +343,9 @@ By-ID resolution:
 ### 5.1 Model
 
 A `ResultSet` is identified by `(scope, canonical_query)` and is immutable for its lifetime.
+`canonical_query` is the canonical form of the effective filter: all query segments and written filters on the path, combined (§6.5).
 It holds the pages fetched so far and the cursor to the next page.
-A collection's `items/` listing is the result set of the empty query at collection scope.
+A collection's item listing is the result set of the empty query at collection scope.
 
 Pagination is forward-only.
 STAC API pages are reached through `next` links, including links that carry a POST body.
@@ -266,29 +368,31 @@ Paging rules (D20):
 `limit` bounds the number of items a result set exposes.
 The default is `default_limit` (100); the maximum is `max_limit` (1000).
 
-A result set is executed lazily, on the first read of `count.txt`, `context.json`, `results.tsv`, `results.geojson`, or `items/`.
-Reading `query.json` or `status.json` does not execute it.
+A result set is executed lazily, on the first read of `count.txt`, `context.json`, `results.tsv`, or `results.geojson`, or on the first listing of a collection-scope query directory or collection view.
+Reading `filter.json` or `status.json` does not execute it.
 
 A result set is a snapshot.
 After `result_ttl_seconds` (default 300), the next access executes it again.
 The `st_mtime` of its files is the execution time.
 
-### 5.2 Files in every result-set directory
+### 5.2 Files in every query directory
+
+The result-set files appear only in query directories, not in views (§4.1).
+They cover every item below the scope of the query directory: root scope covers all providers (§5.5), provider scope one provider, collection scope one collection.
 
 | File | Content |
 | -- | -- |
-| `query.json` | In `q/` directories: the canonical query, read-only. In `search/{name}/`: the bytes the agent wrote. |
-| `status.json` | `{"state": "pending" \| "ok" \| "partial" \| "error", "executed_at", "warnings": [], "error": {...} \| null, "request": {...}}`. Always readable. |
+| `filter.json` | Path form: the canonical effective filter as a STAC item-search body, read-only. Written form: the bytes last written (§6.3). |
+| `status.json` | `{"state": "pending" \| "ok" \| "partial" \| "error", "executed_at", "name", "effective": {...}, "warnings": [], "error": {...} \| null, "request": {...}}`. `name` is the query label or `null`; `effective` is the effective filter. Always readable. |
 | `count.txt` | Matched count as an integer, or `unknown`. |
 | `context.json` | `{"matched", "matched_kind": "exact" \| "estimate" \| "unknown", "returned", "limit"}` |
-| `results.tsv` | Header row, then one row per item: `rank`, `catalog`, `collection`, `id`, `datetime`, then the columns in `tsv_columns` (default `eo:cloud_cover`, `platform`, `gsd`, `proj:code`). Empty cell when absent. |
+| `results.tsv` | Header row, then one row per item: `rank`, `provider`, `collection`, `id`, `datetime`, then the columns in `tsv_columns` (default `eo:cloud_cover`, `platform`, `gsd`, `proj:code`). Empty cell when absent. |
 | `results.geojson` | FeatureCollection of the exposed items, hrefs redacted (§8.6). |
-| `items/` | Symlinks (§4.3). |
 
 `results.tsv` carries the server's order.
-`ls items/` sorts names, so it cannot show rank.
+`ls` sorts names, so it cannot show rank.
 
-When the state is `error`, reads of `count.txt`, `context.json`, `results.*`, and `items/` fail with `EIO`.
+When the state is `error`, reads of `count.txt`, `context.json`, and `results.*`, and listings of the filtered children, fail with `EIO`.
 `status.json` explains the error.
 
 ### 5.3 Counts
@@ -314,14 +418,14 @@ If the scan stops at that limit, the state is `partial` and `status.json` says h
 Item objects from a result set seed the item cache only if the query has no `fields` restriction.
 Partial items must not answer canonical item reads.
 
-### 5.5 Global scope
+### 5.5 Root scope
 
-A global query runs once per catalog in a bounded thread pool.
-With `sortby`, the per-catalog results are merged by sort key (k-way merge).
-Without `sortby`, results are concatenated in config order.
+A root-scope query runs once per enabled provider in a bounded thread pool.
+With `sortby`, the per-provider results are merged by sort key (k-way merge).
+Without `sortby`, results are concatenated in provider-name order.
 `limit` applies to the total.
-A catalog that fails makes the state `partial`; `status.json` lists the failure per catalog.
-Results from different catalogs are not deduplicated.
+A provider that fails makes the state `partial`; `status.json` lists the failure per provider.
+Results from different providers are not deduplicated.
 
 ---
 
@@ -333,7 +437,7 @@ Results from different catalogs are not deduplicated.
 
 | Field | Meaning |
 | -- | -- |
-| `collections` | Collection IDs (catalog and global scope only). |
+| `collections` | Collection IDs (root and provider scope only). |
 | `ids` | Item IDs. |
 | `bbox` | 4 or 6 numbers. |
 | `datetime` | Instant or interval; either end may be open. |
@@ -341,22 +445,44 @@ Results from different catalogs are not deduplicated.
 | `cql2` | CQL2 text, AND-combined with `filters`. |
 | `sortby` | List of `(property, direction)`. |
 | `limit` | Integer, `1 ≤ limit ≤ max_limit`. |
-| `passthrough` | Item-search fields that the path form cannot express (`intersects`, `fields`, `query`), from `query.json` only. |
+| `passthrough` | Item-search fields that the path form cannot express (`intersects`, `fields`, `query`), from a written `filter.json` only. |
 
 The canonical form has sorted keys, sorted `filters`, and normalized numbers.
 The result-set key is the SHA-256 of the canonical JSON.
 Two queries with the same canonical form share one result set.
+The query name (§6.2) is not part of the canonical form.
 
-### 6.2 Path form
+### 6.2 Path form (D25)
 
-Each segment below `q/` adds one constraint.
-Segment order does not change the query.
+A query segment has this syntax:
 
-| Segment | Meaning | Example |
+```
+?q=[NAME:]EXPR          or          ?search=[NAME:]EXPR
+EXPR       := CONSTRAINT ( "&" CONSTRAINT )*
+NAME       := [A-Za-z0-9_-]{1,64}
+```
+
+- `?q=` and `?search=` are aliases: the same `EXPR` gives the same result set.
+  The directory keeps the exact name it was opened or created with.
+  stacfs does not rename it, redirect it, or link one spelling to the other.
+- `NAME` is a label for readability.
+  It does not change the filter.
+  `status.json` shows it.
+- **Name or property (OPEN, Q9).**
+  STAC property names also contain `:` (`eo:cloud_cover`), so `?q=eo:cloud_cover@lt=20` can be read as the name `eo` with the constraint `cloud_cover@lt=20`.
+  Interim rule: the text before the first `:` is the name when it matches `NAME`.
+  A query without a name whose first constraint is a prefixed property starts with `:` (`?q=:eo:cloud_cover@lt=20`) or puts another constraint first.
+  `status.json` shows the parsed name and filter, so a misread is visible.
+- Constraints are separated by `&` (ADOPTED; Q10).
+  Constraint order does not change the query.
+- `?q=A&B` and the nested `?q=A/?q=B` give the same result set (§6.5).
+  Nesting is the way around the 255-byte limit of one path segment.
+
+| Constraint | Meaning | Example |
 | -- | -- | -- |
 | `bbox=w,s,e,n` | Bounding box | `bbox=13.2,52.4,13.6,52.6` |
 | `datetime=a..b` | Interval; `a..` and `..b` are open-ended; a single value is an instant | `datetime=2024-06-01..2024-08-31` |
-| `collections=a,b` | Collections (catalog and global scope) | `collections=sentinel-2-l2a` |
+| `collections=a,b` | Collections (root and provider scope) | `collections=sentinel-2-l2a` |
 | `ids=a,b` | Item IDs | `ids=S2A_…,S2B_…` |
 | `{prop}@{op}={value}` | Property comparison | `eo:cloud_cover@lt=20` |
 | `sortby=+p,-q` | Sort order | `sortby=+eo:cloud_cover` |
@@ -366,51 +492,67 @@ Segment order does not change the query.
 Rules:
 
 - Keys and values are percent-decoded.
-  `/` inside a value must be written as `%2F`.
+  `/` inside a value must be written as `%2F`, and `&` as `%26`.
 - A value is parsed as a JSON scalar when it is valid JSON; otherwise it is a string.
   `20` is a number, `true` is a boolean, `0042` and `sentinel-2a` are strings, `%220042%22` is the string `0042`.
 - `@` separates property and operator, because `@` does not occur in STAC property names.
-- Repeated `{prop}@{op}` segments are AND-combined.
-  A repeated scalar key (`bbox`, `datetime`, `limit`, `sortby`) resolves to `ENOENT`.
+- Repeated `{prop}@{op}` constraints are AND-combined.
+  A repeated scalar key (`bbox`, `datetime`, `limit`, `sortby`) in one segment resolves to `ENOENT`.
 - An unknown key or a malformed value resolves to `ENOENT`; the reason goes to the error log.
-- Every query directory is a result-set directory (§5.2).
-  `readdir` lists only the result-set files; refinements are resolvable but not listed.
-- The read-only `query.json` in each query directory shows the canonical query.
-  It is the bridge from the path form to the `query.json` form.
+- `filter.json` in a path-form query directory is read-only and shows the effective filter as a STAC item-search body.
+  It is the bridge from the path form to the written form.
+
+**Listing.**
+A query directory is resolvable without being listed.
+`mkdir` on a query segment registers it: its parent then lists it, with the exact name used, until `rmdir` or unmount.
+Registrations are kept in memory, at most `max_query_dirs` (default 1000) per mount; `mkdir` above the limit fails with `ENOSPC`.
+
+**Shell quoting.**
+Query paths must be quoted in shells.
+zsh (default option `NOMATCH`) refuses an unquoted word with `?` that matches no listed name, and the request never reaches stacfs; bash passes such a word unchanged (observed 2026-12-05).
+An unquoted `&` ends the shell command.
+`help.md` gives quoted examples.
+Python, GDAL, and rasterio take the path as given.
 
 Example:
 
 ```bash
-cd /mnt/stac/earth_search/collections/sentinel-2-l2a/q
-cat bbox=13.2,52.4,13.6,52.6/datetime=2024-06-01..2024-08-31/eo:cloud_cover@lt=20/sortby=+eo:cloud_cover/limit=10/results.tsv
+cd /mnt/stac/ms_planetary_computer/sentinel-2-l2a
+cat '?q=summer:bbox=13.2,52.4,13.6,52.6&datetime=2024-06-01..2024-08-31&eo:cloud_cover@lt=20&sortby=+eo:cloud_cover&limit=10/results.tsv'
+ls '/mnt/stac/?q=bbox=13.2,52.4,13.6,52.6/ms_planetary_computer/'
 ```
 
-### 6.3 `query.json` form
+### 6.3 Written form
 
-Named queries live under `{scope}/search/{name}/`.
-`search.py` keeps a registry of `name → written bytes` per scope; the result set comes from §5.
+A query directory whose segment has a name and no `EXPR` (`?q=NAME` or `?search=NAME`) holds a writable `filter.json`.
+It replaces `search/{name}/query.json` of the previous revision.
+`search.py` keeps a registry of `(container path, segment) → written bytes`; the result set comes from §5.
 
 | Operation | Behavior |
 | -- | -- |
-| `mkdir search/{name}` | Creates an empty entry. `name` must be unchanged by `encode`. |
-| `create`, `open(O_WRONLY\|O_TRUNC)`, `truncate(0)` on `query.json` | Allowed. Allocates a write buffer on the handle. |
+| `mkdir {container}/?q=NAME` | Creates an empty entry and lists it. |
+| `create`, `open(O_WRONLY\|O_TRUNC)`, `truncate(0)` on `filter.json` | Allowed in a written-form directory. Allocates a write buffer on the handle. |
 | `write` | Writes into the handle's buffer at the given offset. |
 | `flush` | Best effort: if the buffer is not valid JSON, returns `EINVAL`. |
 | `release` | Commits the buffer: parses the STAC item-search body into a `Query`, stores the bytes. Errors go to `status.json`. |
-| `read query.json` | Returns the bytes last committed. |
-| `unlink query.json` | Clears the entry; the result-set files disappear. |
-| `rmdir search/{name}` | Removes the entry, with or without a committed query. |
-| `utimens query.json` | Accepted, no effect (`touch` works). |
+| `read filter.json` | Returns the bytes last committed. |
+| `unlink filter.json` | Clears the entry; the result-set files and children disappear. |
+| `rmdir {container}/?q=NAME` | Removes the entry, with or without a committed filter. |
+| `utimens filter.json` | Accepted, no effect (`touch` works). |
 | Any other create, `rename`, `link`, `symlink` | `EROFS`. |
 
-Supported write commands: `cat > query.json`, `echo '…' > query.json`, `tee query.json`, Python `open(…, "w")`.
+Until a filter is committed, the directory contains only `status.json` (state `pending`).
+A name-only segment without a registry entry resolves to `ENOENT`.
+The effective filter of a written-form directory is the written body AND all enclosing query segments (§6.5).
+
+Supported write commands: `cat > filter.json`, `echo '…' > filter.json`, `tee filter.json`, Python `open(…, "w")`.
 Editors that save through a temporary file and `rename` are not supported; `help.md` says so.
 
 Many shells ignore errors from `close()`.
 `status.json` is therefore the authoritative place for validation and execution errors.
 
 The body uses STAC item-search syntax (`bbox`, `datetime` with `/`, `intersects`, `collections`, `ids`, `filter`, `filter-lang`, `query`, `sortby`, `limit`, `fields`).
-Named queries are kept in memory and are lost at unmount.
+Written filters are kept in memory and are lost at unmount.
 
 ### 6.4 Validation
 
@@ -418,8 +560,32 @@ Named queries are kept in memory and are lost at unmount.
 The server validates semantics.
 On a server error, `status.json` contains the HTTP status and the server's error body, with secrets redacted.
 
-`/{cat}/queryables.json` and `/{cat}/collections/{coll}/queryables.json` show the server's queryables, when offered.
+`/{p}/queryables.json` and `/{p}/{coll}/queryables.json` show the server's queryables, when offered.
 The earlier `search_schema.json` is removed: STAC APIs do not publish a JSON Schema for the search body, and the old design fetched it from the mount's own path.
+
+### 6.5 Filter inheritance (D25, D28)
+
+The effective filter of a path is the AND of all its query segments and written filters, from the root down.
+
+| Key | Combination |
+| -- | -- |
+| `bbox` | Intersection. Disjoint boxes give an empty result (state `ok`, count 0), not an error. |
+| `datetime` | Intersection of the intervals; disjoint intervals give an empty result. |
+| `collections`, `ids` | Intersection of the sets. |
+| `{prop}@{op}`, `filter` (CQL2), written `query` | AND. |
+| `limit` | The smallest value. |
+| `sortby` | At most one on the path; a second resolves to `ENOENT`. |
+| `intersects`, `fields` (written form only) | At most one on the path; a second makes the state `error`. |
+
+What a filtered directory lists:
+
+| Level | Listed children |
+| -- | -- |
+| Root query directory | Every enabled provider, as a view. No request is sent. |
+| Provider query directory or view | Collections that pass `collections` and whose extent intersects `bbox` and `datetime`. A collection without a valid extent is listed. Property filters, `ids`, and CQL2 do not hide collections (D28), so a listed collection can have no matching items. |
+| Collection query directory or view | Items of the effective filter, at most `limit`, as symlinks (§4.3). |
+
+The result-set files of a query directory (§5.2) apply the full effective filter to all items below its scope.
 
 ---
 
@@ -434,8 +600,10 @@ One rule converts catalog, collection, item, and asset objects into directories.
 3. These containers become directories, and their keys follow rule 2 one level deep:
    `properties/` (item), `summaries/` (collection), `assets/` (item and collection).
 4. Each `assets/{key}/` directory also has the asset files from §8.
+5. Each item directory also has one data file per asset, named by §8.1.
+6. Name conflicts follow the precedence of §4.2.
 
-Examples: `items/{id}/properties/eo:cloud_cover` contains `12.4`, `items/{id}/bbox.json` contains the bbox array, `collections/{coll}/description` contains the description text.
+Examples: `{coll}/{id}/properties/eo:cloud_cover` contains `12.4`, `{coll}/{id}/bbox.json` contains the bbox array, `{coll}/description` contains the description text.
 
 This rule replaces the hand-picked file lists of `stacfs.md` (`datetime.txt`, `bbox.geojson`, `keywords.txt`, `href.txt`, …).
 STAC extensions appear without code changes.
@@ -447,14 +615,50 @@ The size of a projected file requires its object.
 
 ## 8. Asset data access (D2)
 
-### 8.1 `data.{ext}`
+### 8.1 Asset data files (D27)
 
-`data.{ext}` is a byte-exact proxy of the remote object.
+Each asset has two data files with the same bytes:
+
+- `{name}.{ext}` in the item directory, for example `B04.tif`: the name for agents and tools;
+- `assets/{key}/data.{ext}`: always present, independent of rename rules and name conflicts.
+
+A data file is a byte-exact proxy of the remote object.
 A FUSE `read(offset, size)` maps to a ranged read of the same bytes.
 stacfs does not parse TIFF structure: GDAL issues its own reads for headers, IFDs, and tiles.
 
 `ext` comes from the suffix of the href's URL path (query string ignored).
 If there is no suffix, `ext` comes from the MIME map in `constants.py`, else `bin`.
+
+**Default name.**
+`{key}.{ext}`; when the key already ends with `.{ext}` (case-insensitive), the name is the key.
+The result passes `encode` (§4.2).
+Planetary Computer Sentinel-2 L2A keys give `B04.tif`, `SCL.tif`, and `visual.tif`; Earth Search keys give `red.tif` and `nir.tif`.
+
+**Rename rules.**
+Rules come only from trusted sources: built-in provider records (§3.1) and the config.
+Catalog data cannot define or change a rule.
+Example, with an illustrative key form `IMG_DATA_Band_B04_10m_Tile1_Data` → `B04_10m.jp2`:
+
+```yaml
+asset_names:
+  - match: {provider: cdse, collection: sentinel-2-*}
+    rules:
+      - key: IMG_DATA_Band_(?P<band>B\d[0-9A])_(?P<res>\d+)m_.*
+        name: '{band}_{res}m.{ext}'
+```
+
+`match` globs apply to encoded provider and collection names; `key` is a full match on the asset key.
+
+- Rules are tried in order; the first rule whose `match` and `key` both match gives the name.
+  No match gives the default name.
+- `name` is a template.
+  Its fields are the named groups of `key`, `key` itself, `ext`, and `common_name` (from `eo:bands` or STAC 1.1 `bands`).
+  A field name is a plain identifier; attribute and index access (`{x.y}`, `{x[0]}`) is refused when the config loads.
+  A template that refers to a field without a value does not apply, and the next rule is tried.
+- Asset keys are matched only when they are at most 1024 characters long.
+- When two assets of one item get the same name, neither gets a file in the item directory; both stay readable in `assets/{key}/`, and the error log names them.
+
+Collection assets get only `assets/{key}/data.{ext}`, because a file in the collection directory could conflict with item IDs.
 
 ### 8.2 Read strategy
 
@@ -483,7 +687,7 @@ All observed range-capable providers answer 206 also without `Accept-Ranges` (sw
 
 ### 8.3 Size
 
-`st_size` of `data.{ext}` comes from, in order:
+`st_size` of an asset data file comes from, in order:
 
 1. the asset's `file:size`,
 2. one cached HEAD request (single-flight per URL),
@@ -529,7 +733,7 @@ This covers the `href` file and every `href` field in served JSON (`links`, `ass
 - User info (`user:password@`) is removed.
 
 Fetches use the original href.
-Redacted hrefs serve provenance only; the agent reads data through `data.{ext}` and `vrt/`.
+Redacted hrefs serve provenance only; the agent reads data through the asset data files and `vrt/`.
 
 ### 8.7 Not provided
 
@@ -544,15 +748,16 @@ Adding them later is additive and would need a new decision.
 
 | Element | Trust | Notes |
 | -- | -- | -- |
-| Config file | Trusted | Written by the operator. May contain secrets and `auth_refresh_command`. |
-| Catalog JSON (API responses, static files) | Untrusted | May reference any URL, contain any name, and contain text aimed at the agent. |
+| Config file, command line (`--map`, provider flags), built-in provider records | Trusted | Written by the operator or compiled in. The config may contain secrets and `auth_refresh_command`. |
+| Catalog JSON (API responses, static files, local root files of mapped providers) | Untrusted | May reference any URL, contain any name, and contain text aimed at the agent. The operator chooses a local root file, not its content. |
 | Agent | Partly trusted | May be steered by catalog text (prompt injection). Must not obtain credentials. |
 | Protected assets | — | Operator credentials, local files, internal network services. |
 
 Requirements:
 
 - R1: A credential is sent only to the URL prefix it is configured for.
-- R2: A URL from catalog JSON cannot make stacfs read local files or internal services, unless the config allows it.
+- R2: A URL from catalog JSON cannot make stacfs read local files.
+  It cannot make stacfs read internal services unless the config allows it.
 - R3: No credential or signed URL reaches any file the agent can read.
 
 ### 9.2 Credentials (D7)
@@ -605,12 +810,24 @@ credentials:
 
 ### 9.3 URL policy (D8)
 
+**Normalization (D26).**
+`normalize.py` processes every STAC document when it is loaded, before any of its hrefs is used or served:
+
+- Each href in `links` and `assets` is resolved against the URL the document was read from, not against its `self` link, to an absolute URL.
+- An href that resolves to a local file is removed from the normalized object: a `file` URL, an absolute path, or a relative href in a local document.
+  The error log names the document and the link relation or asset key.
+  A local root document can therefore refer only to remote objects.
+- An asset without an href after this step gets no data file.
+
+The local root file of a mapped provider is the only local file that stacfs reads for catalog data.
+It is named by the trusted command line or config, its real path is resolved once at mount, and it is read with the `max_json_bytes` limit.
+
 `policy.py` checks every URL that comes from catalog JSON before `fetch.py` opens it.
 
 - **Schemes:** `https`, `http`, and the object-store schemes the transport supports (`s3`, `az`, `gs`).
-  `file` is allowed only when the catalog root is a `file` URL and the real path of the target lies under the real path of the catalog root directory.
+  `file` and local paths are never allowed for a URL from catalog JSON (D26).
 - **Hosts:** after DNS resolution, loopback, link-local (including `169.254.169.254`), private, unique-local, multicast, and unspecified addresses are refused.
-  Exceptions: hosts of configured catalog URLs, and hosts listed in `allow_private_hosts`.
+  Exceptions: hosts of provider root URLs (§3.1), and hosts listed in `allow_private_hosts`.
   The check applies to the address actually connected, so DNS rebinding cannot bypass it.
 - **Redirects:** at most 5; each hop passes the same policy.
 - **Size:** JSON responses above `max_json_bytes` (default 64 MiB) are refused.
@@ -686,16 +903,17 @@ Requirements on any transport, observed on real providers (§19.1):
 ## 10. FUSE callbacks
 
 The mount uses `ro=False` (D3).
-`ro=True` would make the kernel refuse all writes before any callback runs, which would disable `query.json`.
+`ro=True` would make the kernel refuse all writes before any callback runs, which would disable `mkdir` of query directories and written `filter.json` files.
 
 | Callback | Behavior |
 | -- | -- |
-| `getattr` | Directories `S_IFDIR\|0o555`; files `S_IFREG\|0o444`; `query.json` in a named query `S_IFREG\|0o644`; `search/` and `search/{name}/` directories `0o755`; symlinks `S_IFLNK\|0o777`. `st_ino` from §11. |
+| `getattr` | Directories `S_IFDIR\|0o555`; files `S_IFREG\|0o444`; `filter.json` in a written-form query directory `S_IFREG\|0o644`; directories that can contain query directories (root, providers, collections, query directories, views) `0o755`; symlinks `S_IFLNK\|0o777`. `st_ino` from §11. |
 | `readdir_with_offset` | Used for every directory. Entries carry monotonic offsets; result-set listings stream as pages arrive. |
 | `access` | `0` for `F_OK`/`R_OK` on existing paths; `W_OK` only on the writable surface; else `EACCES`. |
 | `open`, `read`, `release` | Handle registry. Data handles own an asset reader (§8); write handles own a buffer (§6.3). |
 | `readlink` | Computed target (§4.3). |
-| `mkdir`, `rmdir`, `create`, `truncate`, `write`, `flush`, `unlink`, `utimens` | Named-query surface only (§6.3); elsewhere `EROFS`. |
+| `mkdir`, `rmdir` | Query segments only (§6.2, §6.3); any other name `EROFS`. |
+| `create`, `truncate`, `write`, `flush`, `unlink`, `utimens` | `filter.json` in a written-form query directory only (§6.3); elsewhere `EROFS`. |
 | `rename`, `link`, `symlink`, `chmod`, `chown`, `mknod`, `setxattr`, `removexattr` | `EROFS`. |
 | `statfs` | Synthetic read-mostly device, block size 4096. |
 | `destroy` | Close clients and caches. Not called on SIGKILL; the spool directory is recreated at mount. |
@@ -726,8 +944,9 @@ After `open`, callbacks use `fh` and do not resolve the path again.
 | Path outside the grammar, unknown object, malformed path query | `ENOENT` |
 | `readdir` on a file | `ENOTDIR` |
 | `read` on a directory | `EISDIR` |
-| Mutation outside the named-query surface | `EROFS` |
-| Invalid JSON in `query.json` at `flush` | `EINVAL` |
+| Mutation outside the query surface (§10) | `EROFS` |
+| Invalid JSON in `filter.json` at `flush` | `EINVAL` |
+| `mkdir` of a query directory above `max_query_dirs` | `ENOSPC` |
 | Backend 401/403, URL refused by policy, or a non-data response (D22: login page, bot challenge) | `EACCES` |
 | Backend 404 | `ENOENT` |
 | Backend 5xx or timeout after retries; result set in `error` state; size unknowable | `EIO` |
@@ -746,7 +965,7 @@ Result sets report reasons in `status.json` (D11).
 
 | Cache | Key | Value | Bound |
 | -- | -- | -- | -- |
-| Object cache | `(catalog, kind, id)` | Parsed STAC object | TTL per kind: items `item_ttl_seconds` (3600), collections and catalog `meta_ttl_seconds` (300) |
+| Object cache | `(provider, kind, id)` | Parsed STAC object | TTL per kind: items `item_ttl_seconds` (3600), collections and catalog `meta_ttl_seconds` (300) |
 | Result-set cache | `(scope, query key)` | `ResultSet` | `result_ttl_seconds` (300), count-bounded LRU |
 | Block cache | `(url, block index)` | 64 KiB block | `block_cache_bytes` (128 MiB) LRU |
 | Size cache | `url` | Content length and range support | Long TTL |
@@ -785,7 +1004,8 @@ A JSON response that is not a JSON object is an error that names the URL; an HTM
 
 **Static backend:**
 walks links lazily.
-Collections are found breadth-first over child links at any depth, bounded by `static_scan_limit`.
+Collections are found breadth-first over child links at any depth, bounded by `static_scan_limit`, and listed flat (§3.1).
+A static root can be a remote URL or a local file (§3.1); every document passes normalization (§9.3) before its links are followed.
 Items of a collection come from its item links and the item links of its descendant catalogs.
 Search uses the local evaluator (§5.4).
 
@@ -815,7 +1035,8 @@ The backend logic will be replaced later; that replacement reopens the reuse que
 | Browse tiles `browse/{z}/{x}/{y}.png` | Removed (D16) | Needs an index of all items, which contradicts the lazy model. A server-side mosaic service can replace it. |
 | Derived pixel products (previews, windows, statistics) | Deferred | Needs pixel decoding in the daemon. VRTs (§8.5) cover band stacking. |
 | Pre-signed URLs or direct access | Not planned (D2) | Agent must not receive credentials. |
-| Named queries persisted across mounts | Deferred | In memory for now. |
+| Query directory registrations and written filters persisted across mounts | Deferred | In memory for now. |
+| Item and ItemCollection documents as `--map` roots | Deferred | Catalog and Collection roots cover the request. |
 | Persistent object cache | Deferred | Calibrate in-memory caches first. |
 | stac-geoparquet backend | Deferred | Would make static search practical at scale. |
 | Native link-graph view (`children/`, `parent`) | Deferred | Collections and items cover the primary use. |
@@ -841,14 +1062,14 @@ Expected impact, to be confirmed by a code audit:
 
 | Module | Expected change |
 | -- | -- |
-| `paths.py`, `nodes.py` | Rewrite: new grammar (no `page_N`), query paths, named queries, computed symlinks. |
+| `paths.py`, `nodes.py` | Rewrite: new grammar (no `page_N`, no `collections/` or `items/`), query segments, views, written filters, computed symlinks. |
 | `materialize.py` | Replaced by `project.py` (generic projection, href redaction). |
 | `cog.py` | Becomes `assets.py`: add `spool` strategy, size order, single-flight. |
 | `config.py`, `auth.py` | New `credentials` list mapped to fsspec `storage_options`; remove per-catalog `auth`, `read_only`, `follow_next_automatically`, `page_size`, and the custom SigV4 and SAS signing. |
 | `fetch.py` | Thin relay to fsspec (D14); add `policy.py` enforcement. |
 | `backends/` | New `Backend` protocol with cursor-based `search`. |
-| `cli.py` | `ro=False`, `use_ino=True`, kernel cache options. |
-| New | `names.py`, `query.py`, `resultset.py`, `search.py`, `project.py`, `vrt.py`, `policy.py`. |
+| `cli.py` | `ro=False`, `use_ino=True`, kernel cache options; `--map` and the provider flags (D23). |
+| New | `names.py`, `query.py`, `resultset.py`, `search.py`, `project.py`, `vrt.py`, `policy.py`, `providers.py`, `normalize.py`, `assetnames.py`. |
 
 ---
 
@@ -861,7 +1082,8 @@ These parts are superseded:
 | -- | -- |
 | §3 layout: `.catalog/`, `page_N/`, `.pagination/`, `browse/`, hand-picked files | §3, §7 |
 | §3 and §7 symlink targets `../../../items/page_X/…`, `../../collections/…`, `../../{catalog}/…` (two of the three are wrong by one level) | §4.3 computed targets |
-| §3 and §10.1 `{catalog}__{item_id}` naming | §4.3 hierarchical `items/{cat}/{coll}/{id}` |
+| §3 and §10.1 `{catalog}__{item_id}` naming | §4.3 hierarchical `{provider}/{coll}/{id}` |
+| §3 `collections/`, `items/`, and `search/{name}/` directories | §3, §6 (D24, D25) |
 | §4 per-catalog `auth`; `read_only`; `follow_next_automatically` | §9.2 credentials list; options removed |
 | §5 "search is the core operation" | §1: direct mapping is primary |
 | §5 lifecycle and §7 `write`/`unlink` rules | §6.3 |
@@ -879,8 +1101,12 @@ These parts are superseded:
 | Layer | Method | Workers |
 | -- | -- | -- |
 | Names | Round-trip `decode(encode(x)) == x` over generated strings; reserved-name and long-name cases | parallel |
-| Paths | Grammar table: path → `Location` or `ENOENT` | parallel |
-| Queries | Path form and `query.json` form canonicalize to the same key; segment order invariance; value typing | parallel |
+| Paths | Grammar tables of §4.1: path → `Location` or `ENOENT`, with query segments at root, provider, and collection level, nested segments, both aliases, a query segment in `.stac/` or below an item (`ENOENT`), and every precedence row of §4.2 | parallel |
+| Queries | Path form and written `filter.json` canonicalize to the same key; constraint order invariance; `?q=A&B` and `?q=A/?q=B` give the same key; `?q=` and `?search=` give the same key; a name does not change the key; the name/property rule (`?q=eo:cloud_cover@lt=20` versus `?q=:eo:cloud_cover@lt=20`); value typing | parallel |
+| Inheritance | Each row of §6.5: intersection of bbox, datetime, collections, ids; disjoint → empty, not error; smallest limit; second `sortby` → `ENOENT`; provider view lists collections by extent only (D28) | parallel |
+| Providers | `--map` repeated; duplicate names and a clash with an enabled built-in stop the mount; `--no-provider-mpc` removes it; kind detection for API, Catalog, and Collection roots and an unsupported root (`EIO` with reason); duplicate collection IDs in a static tree (first in BFS order wins) | parallel |
+| Normalization (D26) | Fixture documents: relative hrefs resolved against the document URL and not against `self`; `file:` hrefs, absolute paths, and relative hrefs in a local root removed and logged; no local read other than the mapped root file | parallel |
+| Asset names (D27) | Default `{key}.{ext}`; key already ending in `.{ext}`; rename rules in order; a missing template field skips the rule; `{x.y}` and `{x[0]}` refused at config load; name collision → no item-level file, both `assets/{key}/data.{ext}` readable | parallel |
 | Result sets | Mock backend with cursor pages: lazy execution, limit, count kinds, TTL, partial state, merge order | parallel |
 | Symlinks | For every scope and query depth: `posixpath.normpath(join(dirname(link), target))` equals the canonical path | parallel |
 | Projection | Fixture objects → expected entries; reserved-name collisions; redaction | parallel |
@@ -890,11 +1116,11 @@ These parts are superseded:
 | Anonymous S3 (regression) | Fake S3: region probed once per bucket; regional virtual-host URL; path style for dotted buckets; key encoded exactly once; configured credentials sign with their own region; invalid bucket names, ports, user info, empty keys, and malformed region headers refused before any request | parallel |
 | Provider API quirks (regression) | Collections paged by `next`, foreign `next` and cycles stop; landing 404 retried with slash; items 501 → empty; HTML or non-object JSON → named error | parallel |
 | VRT | Generated VRT opens in GDAL; pixel equality against direct reads of a local fixture COG | parallel |
-| Policy and credentials | Catalog href to `file:///etc/passwd` from an HTTP catalog → refused; `169.254.169.254` → refused; credential absent on other origins and on cross-origin redirects; redaction in `config.json`, hrefs, logs | parallel |
+| Policy and credentials | Catalog href to `file:///etc/passwd` from an HTTP catalog or a local root → refused; `169.254.169.254` → refused; credential absent on other origins and on cross-origin redirects; redaction in `config.json`, hrefs, logs | parallel |
 | Paging (regression, every backend) | Mock server whose pages differ and that ignores `page=`: page 1 differs from page 0; no request contains `page=`; relative `next` resolved; end of links → end of result set; cross-origin, scheme-downgrade, and protocol-relative `next` links not followed; cycle stops; concurrent readers get the correct pages | parallel |
 | Token credentials (regression) | Fake token endpoint: blob URL signed, existing query kept, token reused per container and refreshed before expiry, subscription key only on the token request, look-alike hosts (`….blob.core.windows.net.evil.example`), `http`, invalid container names, and already-signed URLs not signed; malformed token response → error; no `sig` in exception text | parallel |
 | `StacFS` callbacks | Direct calls without a mount | parallel |
-| Mount | Real mount: `ls`, `cat`, `readlink`, `echo … > query.json` twice, Python write, rename refused, `find -L` over a result set | single worker |
+| Mount | Real mount: `ls`, `cat`, `readlink`, `mkdir` of a query directory lists it with the typed alias, `echo … > filter.json` twice, Python write, rename refused, `find -L` over a result set; quoted query paths from bash and zsh | single worker |
 | Real catalogs | Every provider of §19.1: landing or collection JSON, at most two pages of two items (page 1 ≠ page 0), one range read of at most 16 bytes checked against the TIFF or Parquet magic; credential-protected providers must fail with a clear error. `tests/test_live_providers.py`, marked `live`, skipped unless `--live` | single worker (`-n 0`) |
 | Measurement | Window read through the mount compared with GDAL direct access on a public COG, repeated runs; calibrates block size and timeouts | single worker |
 
@@ -939,7 +1165,7 @@ Each increment lists its test, implementation sketch, and completion check.
 | -- | -- | -- | -- | -- |
 | P1.1 | `names.py` | Round-trip, reserved, long names | Percent-encoding plus hash suffix | All cases pass |
 | P1.2 | `paths.py` | Grammar table | Pure parser to `Location` | Every row passes; no I/O |
-| P1.3 | `config.py` | Credentials list, env substitution, redaction, catalog-name check | Dataclasses | Redacted output contains no secret |
+| P1.3 | `config.py` | Credentials list, env substitution, redaction, provider entries and name check (§3.1) | Dataclasses | Redacted output contains no secret |
 | P1.4 | `policy.py` | Policy cases (§19) | Scheme, host, and prefix matching | All policy cases pass |
 | P1.5 | `fetch.py` | Ranged and full reads; policy applied on every call; no credential on other origins | Relay to fsspec (§9.4) | Policy tests pass through `fetch.py`; §9.4 checks 1–3 recorded |
 | P1.6 | `cache.py` | TTL, LRU, single-flight under threads | Locks and per-key futures | Concurrent misses cause one load |
@@ -953,7 +1179,7 @@ Each increment lists its test, implementation sketch, and completion check.
 | P2.3 | `assets.py` | Range, spool, size | §8 | Byte-exact against fixture |
 | P2.4 | `nodes.py` | `Location` → node with mock backends | Dispatch table | Children and bytes match fixtures |
 | P2.5 | `filesystem.py` read callbacks | Direct calls | resolve → node → dispatch | `ls`/`cat` semantics without mount |
-| P2.6 | `cli.py` mount | Real mount; check that kernel options reach libfuse | `ro=False`, `use_ino=True`, options | Earth Search: `ls collections`, `cat properties/eo:cloud_cover`, rasterio window read on `data.tif` |
+| P2.6 | `cli.py` mount | Real mount; check that kernel options reach libfuse | `ro=False`, `use_ino=True`, options, `--map`, provider flags | Planetary Computer: `ls /ms_planetary_computer`, `cat {coll}/{id}/properties/eo:cloud_cover`, rasterio window read on `{coll}/{id}/B04.tif` |
 
 ### Phase 3 — Queries
 
@@ -961,8 +1187,8 @@ Each increment lists its test, implementation sketch, and completion check.
 | -- | -- | -- | -- | -- |
 | P3.1 | `query.py` | Canonicalization, path parsing, item-search parsing | Immutable `Query` | Both forms produce equal keys |
 | P3.2 | `resultset.py` | Mock cursor backend | §5 | All result-set tests pass |
-| P3.3 | Path queries in `paths.py` and `nodes.py` | Query directories at all three scopes | §6.2 | Symlink tests pass; `results.tsv` order matches server order |
-| P3.4 | `search.py` and write callbacks | Mount test with shell and Python writes | §6.3 | Re-write works; invalid JSON reported in `status.json` |
+| P3.3 | Query directories in `paths.py` and `nodes.py` | Query segments at root, provider, and collection level; nesting; inheritance (§6.5) | §6.2, §6.5 | Symlink and inheritance tests pass; `results.tsv` order matches server order |
+| P3.4 | `search.py`, `mkdir`/`rmdir`, and write callbacks | Mount test with shell and Python writes | §6.2 listing, §6.3 | Registered directories listed with the typed alias; re-write works; invalid JSON reported in `status.json`; `ENOSPC` above `max_query_dirs` |
 
 ### Phase 4 — VRT, scale, hardening
 
@@ -980,3 +1206,6 @@ Each increment lists its test, implementation sketch, and completion check.
 | -- | -- | -- | -- |
 | Q4 | Can the URL policy check the connected address under fsspec, for each protocol? | P1.5 | Prototype (§9.4 check 2) |
 | Q7 | Default values (limits, TTLs, timeouts, block size). | P4.3 | Measurement |
+| Q8 | Which further built-in providers, with which flags and rename rules? Candidates: Earth Search, Copernicus Data Space. | P2.6 | User decision |
+| Q9 | Separator between query name and expression: `:` with the interim rule of §6.2, or a sequence that cannot occur in property names, such as `::`. | P3.1 | User decision |
+| Q10 | `&` as the constraint separator inside one segment (ADOPTED in this revision; it needs shell quoting). | P3.1 | User confirmation |

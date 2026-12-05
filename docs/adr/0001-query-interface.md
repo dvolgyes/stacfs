@@ -1,6 +1,6 @@
 # ADR-0001: Path-encoded queries and `query.json`
 
-- **Status:** Accepted, 2026-12-05
+- **Status:** Accepted, 2026-12-05; path syntax superseded by [ADR-0002](0002-query-directories.md), 2026-12-05
 - **Decider:** project owner
 
 ## Context

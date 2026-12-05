@@ -1006,7 +1006,7 @@ Adding them later is additive and would need a new decision.
 
 | Element | Trust | Notes |
 | -- | -- | -- |
-| Config file, command line (`--map`, provider flags), built-in provider records | Trusted | Written by the operator or compiled in. The config may contain secrets and `auth_refresh_command`. |
+| Config file, command line (`--map`, provider flags), built-in provider records | Trusted | Written by the operator or compiled in. The config may contain secrets. |
 | Catalog JSON (API responses, static files, local root files of mapped providers) | Untrusted | May reference any URL, contain any name, and contain text aimed at the agent. The operator chooses a local root file, not its content. |
 | Agent | Partly trusted | May be steered by catalog text (prompt injection). Must not obtain credentials. |
 | Protected assets | — | Operator credentials, local files, internal network services. |
@@ -1181,7 +1181,6 @@ Requirements on any transport, observed on real providers (§19.1):
 - `/.stac/config.json` and logs redact auth fields, URL user info, and query-parameter values.
 - Transport errors name the URL without its query and fragment, and the failure as an HTTP status or exception type.
   They do not chain the transport exception, because its text contains the full, possibly signed, URL.
-- `auth_refresh_command` runs only from the trusted config; it is never derived from catalog data.
 - `--cdse-pass` puts the password into the process arguments, which other local users can read (`ps`, `/proc/{pid}/cmdline`) while the mount runs, and into shell history.
   stacfs accepts it, prints a warning without the value, and `--help` recommends the environment or `.env`.
 - Debug logging of HTTP libraries is never enabled for requests to the CDSE identity server, because request bodies hold the password.
@@ -1416,6 +1415,7 @@ The backend logic will be replaced later; that replacement reopens the reuse que
 | Native link-graph view (`children/`, `parent`) | Deferred | Collections and items cover the primary use. |
 | Facets from the aggregation extension | Deferred | Path queries cover selection. |
 | Async backends | Deferred | §14. |
+| `auth_refresh_command`: an operator command that renews a bearer token | Deferred | The built-in providers renew their tokens without it (§9.2). A command is a new execution path on the trusted side; it needs its own contract first: argv without a shell, a timeout, the output format, and redaction. It may only come from the trusted config. |
 
 ---
 

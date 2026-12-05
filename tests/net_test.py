@@ -1,6 +1,7 @@
 """Transport primitives: address policy, guard, redaction, retry, ranges (§8.2, §9)."""
 
 import http.server
+import socket
 import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -79,6 +80,20 @@ def test_guard_refuses_loopback(local: int) -> None:
 def test_guard_allows_trusted_host(local: int) -> None:
     with httpx2.Client(transport=Guarded(Guard(frozenset({"127.0.0.1"})))) as client:
         assert client.get(f"http://127.0.0.1:{local}/").content == b"ok"
+
+
+def test_guard_turns_an_unresolved_name_into_a_connect_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unresolved(*_: object, **__: object) -> list[object]:
+        raise socket.gaierror(socket.EAI_NONAME, "not known")
+
+    monkeypatch.setattr(socket, "getaddrinfo", unresolved)
+    with (
+        httpx2.Client(transport=Guarded(Guard(frozenset()))) as client,
+        pytest.raises(httpx2.ConnectError, match="nowhere.invalid"),
+    ):
+        client.get("http://nowhere.invalid/")
 
 
 def test_redact_hides_values_and_userinfo() -> None:

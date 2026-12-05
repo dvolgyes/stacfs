@@ -111,6 +111,7 @@ def test_written_form_segment() -> None:
         "?q=limit=-1",
         "?q=sortby=+",
         "?q=ids=a,,b",
+        "?q=:n@in=1,,2",
         "?q=filter=",
         "?q==1",
     ],
@@ -182,6 +183,10 @@ def test_second_intersects_is_a_conflict() -> None:
         b'{"bbox": [1, 2, 3, 100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000]}',
         b'{"bbox": [1, 2, 3, NaN]}',
         b'{"sortby": [{"field": "a", "direction": []}]}',
+        b'{"sortby": []}',
+        b'{"sortby": "a"}',
+        b'{"sortby": ["a"]}',
+        b'{"sortby": [{"field": ""}]}',
         b'{"filter": "a = 1", "filter-lang": "cql2-json"}',
         b'{"filter-lang": []}',
     ],
@@ -202,6 +207,25 @@ def test_cql2_text_rendering() -> None:
     assert parsed.cql2_text() == (
         """"n" IN (1, 2) AND "p" = 'x' AND "s" = 'it''s' AND "z" IS NOT NULL"""
     )
+
+
+def test_written_sortby_direction_defaults_to_asc() -> None:
+    assert written(b'{"sortby": [{"field": "a"}]}').sortby == (("a", "asc"),)
+
+
+def test_cql2_text_booleans() -> None:
+    assert q("?q=:b@eq=true&c@eq=false").cql2_text() == '"b" = TRUE AND "c" = FALSE'
+
+
+def test_cql2_json_null_tests_and_lists() -> None:
+    parsed = written(b'{"filter": {"op": "=", "args": [{"property": "a"}, 1]}}')
+    out = (parsed & q("?q=:z@eq=null&n@in=1,2&y@ne=null")).search_body()["filter"]
+    assert isinstance(out, dict)
+    assert out["args"][1:] == [
+        {"op": "in", "args": [{"property": "n"}, [1, 2]]},
+        {"op": "not", "args": [{"op": "isNull", "args": [{"property": "y"}]}]},
+        {"op": "isNull", "args": [{"property": "z"}]},
+    ]
 
 
 def test_cql2_json_rendering_with_written_json() -> None:

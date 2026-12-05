@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Generator, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -149,7 +150,10 @@ def walk(mnt: Path) -> Iterator[tuple[str, Row]]:
 @pytest.fixture(scope="module")
 def walks(tmp_path_factory: pytest.TempPathFactory) -> tuple[Walk, Walk]:
     base = tmp_path_factory.mktemp("mount")
-    return serve(base / "plus", plus=True), serve(base / "plain", plus=False)
+    with ThreadPoolExecutor(2) as pool:
+        plus = pool.submit(serve, base / "plus", plus=True)
+        plain = pool.submit(serve, base / "plain", plus=False)
+        return plus.result(), plain.result()
 
 
 def settled(rows: dict[str, Row]) -> set[str]:

@@ -7,9 +7,10 @@ from stacfs.assets.mime import extension
 from stacfs.errors import StacError
 from stacfs.nodes.blob import Blob
 from stacfs.nodes.fetched import fetched
-from stacfs.nodes.folder import Folder
+from stacfs.nodes.folder import Child, Folder
 from stacfs.nodes.mount import Mount
 from stacfs.nodes.node import Node
+from stacfs.nodes.ready import ready
 from stacfs.nodes.source import Source
 from stacfs.project.files import files
 from stacfs.project.levels import LEVELS
@@ -37,7 +38,10 @@ def asset(
     data = f"data.{extension(doc.get('href'), doc.get('type'))}"
     meta = files(doc, LEVEL, mount.names, taken=frozenset({data}))
     if not rest:
-        return Folder(lambda: [*meta, "size", "access", data])
+        return Folder(
+            lambda: [*meta, "size", "access", data],
+            known=lambda: _known(mount, source, doc, meta, data),
+        )
     if len(rest) > 1:
         raise StacError(ENOENT, "")
     name = rest[0]
@@ -53,3 +57,21 @@ def asset(
     if name == "size":
         return Blob(f"{payload.size}\n".encode())
     return Blob(f"{mount.reader.access(payload.url, payload.size)}\n".encode())
+
+
+def _known(
+    mount: Mount,
+    source: Source,
+    doc: Mapping[str, object],
+    meta: Mapping[str, bytes],
+    data: str,
+) -> dict[str, Child]:
+    found: dict[str, Child] = {n: Blob(d) for n, d in meta.items()}
+    payload = ready(mount, source, doc)
+    if payload is None:
+        return found
+    found |= {data: payload, "size": Blob(f"{payload.size}\n".encode())}
+    strategy = mount.reader.strategy(payload.url)
+    if strategy is not None:
+        found["access"] = Blob(f"{strategy}\n".encode())
+    return found

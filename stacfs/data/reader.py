@@ -60,13 +60,34 @@ class Reader:
         Returns:
             The size in bytes.
         """
+        found = self.known(url, declared)
+        if found is not None:
+            return found
+        return self._sizes.get(url, lambda: self._measure(url))
+
+    def known(self, url: str, declared: object) -> int | None:
+        """Return the size that :meth:`size` gives without a request, else ``None``.
+
+        Args:
+            url: The object URL.
+            declared: The asset's ``file:size``; used when a positive integer.
+
+        Returns:
+            The size in bytes, or ``None`` when only a request can tell.
+        """
         if (
             isinstance(declared, int)
             and not isinstance(declared, bool)
             and declared > 0
         ):
             return declared
-        return self._sizes.get(url, lambda: self._measure(url))
+        found = self._sizes.find(url)
+        return found[0] if found else None
+
+    def strategy(self, url: str) -> Access | None:
+        """Return the strategy of ``url`` when a read found it, else ``None``."""
+        found = self._access.find(url)
+        return found[0] if found else None
 
     def access(self, url: str, total: int) -> Access:
         """Return the strategy of ``url``; finds it with a read of the first block.

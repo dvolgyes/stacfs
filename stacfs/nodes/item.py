@@ -2,18 +2,21 @@
 
 from collections.abc import Mapping
 from errno import ENOENT
+from functools import cache
 
+from stacfs.assets.table import Table
 from stacfs.assets.tabulate import tabulate
 from stacfs.backends.doc import Doc
 from stacfs.errors import StacError
 from stacfs.nodes.asset import asset
 from stacfs.nodes.blob import Blob
 from stacfs.nodes.fetched import fetched
-from stacfs.nodes.folder import Folder
+from stacfs.nodes.folder import Child, Folder
 from stacfs.nodes.member import member
 from stacfs.nodes.mount import Mount
 from stacfs.nodes.nested import nested
 from stacfs.nodes.node import Node
+from stacfs.nodes.ready import ready
 from stacfs.nodes.source import Source
 from stacfs.project.files import files
 from stacfs.project.levels import LEVELS
@@ -49,7 +52,11 @@ def item(
         path = "/".join((*where, mount.names.name(str(doc.get("id", "")))))
         for note in table.clashes:
             mount.log.add(path, note)
-        return Folder(lambda: _entries(doc, table.files, meta))
+        listed = cache(lambda: _entries(mount, source, doc, table, meta))
+        return Folder(
+            lambda: list(listed()),
+            known=lambda: {n: c for n, c in listed().items() if c is not None},
+        )
     head = rest[0]
     if head == "properties":
         return nested(mount, doc.get(head), rest[1:])
@@ -64,17 +71,28 @@ def item(
     raise StacError(ENOENT, "")
 
 
-def _entries(doc: Doc, data: Mapping[str, str], meta: Mapping[str, bytes]) -> list[str]:
-    first = ["item.json"]
-    first += [k for k in ("properties", "assets") if isinstance(doc.get(k), dict)]
-    return [*first, *data, *(n for n in meta if n != "item.json")]
+def _entries(
+    mount: Mount, source: Source, doc: Doc, table: Table, meta: Mapping[str, bytes]
+) -> dict[str, Child | None]:
+    """Return each entry name with its node, or ``None`` when only a request can tell."""
+    first: dict[str, Child | None] = {"item.json": Blob(meta["item.json"])}
+    first |= {
+        k: Folder(tuple)
+        for k in ("properties", "assets")
+        if isinstance(doc.get(k), dict)
+    }
+    data = {n: ready(mount, source, member(doc, k)) for n, k in table.files.items()}
+    return first | data | {n: Blob(d) for n, d in meta.items() if n not in first}
 
 
 def _asset(
     mount: Mount, source: Source, doc: Doc, keys: tuple[str, ...], rest: tuple[str, ...]
 ) -> Node:
     if not rest:
-        return Folder(lambda: [mount.names.name(k) for k in keys])
+        return Folder(
+            lambda: [mount.names.name(k) for k in keys],
+            known=lambda: {mount.names.name(k): Folder(tuple) for k in keys},
+        )
     key = mount.names.decode(rest[0])
     if key is None or key not in keys:
         raise StacError(ENOENT, "")

@@ -157,7 +157,7 @@ def test_attributes_equal_getattr(tree: Tree) -> None:
             if "st_nlink" in attrs:
                 sent += 1
                 assert attrs == tree.ops.getattr(child(path, name), None), (path, name)
-    assert sent > 50
+    assert sent > 200
 
 
 def test_known_entries_send_no_request(tree: Tree) -> None:
@@ -189,3 +189,18 @@ def test_catalog_entries_are_known(tree: Tree, path: str) -> None:
         PurePosixPath(p).name for p in WRITTEN if str(PurePosixPath(p).parent) == path
     }
     assert unknown(tree.ops, path) == registered
+
+
+def test_sizes_become_known_after_a_head(tree: Tree) -> None:
+    assert unknown(tree.ops, ITEM) == {"B08.jp2", "nohref.png"}
+    tree.ops.getattr(f"{ITEM}/B08.jp2", None)
+    assert unknown(tree.ops, ITEM) == {"nohref.png"}
+    assert unknown(tree.ops, f"{ITEM}/assets/B08") == {"access"}
+
+
+def test_access_becomes_known_after_a_read(tree: Tree) -> None:
+    path = f"{ITEM}/assets/B04"
+    assert unknown(tree.ops, path) == {"access"}
+    sent = tree.ops.getattr(f"{path}/access", None)
+    assert not unknown(tree.ops, path)
+    assert entries(tree.ops, path)["access"] == sent

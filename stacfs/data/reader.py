@@ -1,0 +1,117 @@
+"""Reads of asset data files: size, strategy, bytes (§8.2, §8.3)."""
+
+from typing import Literal
+
+from stacfs.cache.bound import Bound
+from stacfs.cache.memo import Memo
+from stacfs.data.blocks import Blocks
+from stacfs.data.cached import cached
+from stacfs.data.remote import Remote
+from stacfs.data.spool import Spool
+from stacfs.net.window import Window
+
+type Access = Literal["range", "spool"]
+
+
+class Reader:
+    """The bytes of remote objects through the block cache or the spool.
+
+    The strategy of a URL is found on its first read: a server that answers
+    a Range request with the range gives ``range``; one that ignores or
+    refuses ranges gives ``spool``.
+
+    :ivar _remote: Sends the requests.
+    :ivar _blocks: The block cache.
+    :ivar _spool: The disk spool.
+    :ivar _sizes: URL to the size from the server or the spool.
+    :ivar _access: URL to its strategy.
+    """
+
+    _remote: Remote
+    _blocks: Blocks
+    _spool: Spool
+    _sizes: Memo[str, int]
+    _access: Memo[str, Access]
+
+    def __init__(
+        self, remote: Remote, blocks: Blocks, spool: Spool, *, ttl: float
+    ) -> None:
+        """Create a reader.
+
+        Args:
+            remote: Sends the requests.
+            blocks: The block cache.
+            spool: The disk spool.
+            ttl: Seconds a size or a strategy stays known.
+        """
+        self._remote = remote
+        self._blocks = blocks
+        self._spool = spool
+        self._sizes = Memo(Bound(ttl=ttl, items=65536))
+        self._access = Memo(Bound(ttl=ttl, items=65536))
+
+    def size(self, url: str, declared: object) -> int:
+        """Return the object size: ``file:size``, else HEAD, else the spool.
+
+        Args:
+            url: The object URL.
+            declared: The asset's ``file:size``; used when a positive integer.
+
+        Returns:
+            The size in bytes.
+        """
+        if (
+            isinstance(declared, int)
+            and not isinstance(declared, bool)
+            and declared > 0
+        ):
+            return declared
+        return self._sizes.get(url, lambda: self._measure(url))
+
+    def access(self, url: str, total: int) -> Access:
+        """Return the strategy of ``url``; finds it with a read of the first block.
+
+        Args:
+            url: The object URL.
+            total: The object size.
+
+        Returns:
+            ``range`` or ``spool``.
+        """
+        if total > 0:
+            _ = self.read(url, 0, 1, total)
+        found = self._access.find(url)
+        return found[0] if found else "range"
+
+    def read(self, url: str, offset: int, length: int, total: int) -> bytes:
+        """Return up to ``length`` bytes at ``offset``, cut at ``total``.
+
+        Args:
+            url: The object URL.
+            offset: The first byte.
+            length: The most bytes.
+            total: The object size.
+
+        Returns:
+            The bytes; empty at or past the end.
+        """
+        stop = min(offset + length, total)
+        if offset >= stop:
+            return b""
+        window = Window(offset, stop)
+        found = self._access.find(url)
+        known = found[0] if found else None
+        if known != "spool":
+            data = cached(
+                self._blocks, url, window, total, lambda w: self._remote.read(url, w)
+            )
+            if data is not None and known is None:
+                self._access.put(url, "range")
+            if data is not None:
+                return data
+            self._access.put(url, "spool")
+        return self._spool.read(url, window)
+
+    def _measure(self, url: str) -> int:
+        found = self._remote.size(url)
+        return found if found is not None else self._spool.size(url)

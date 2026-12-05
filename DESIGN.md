@@ -225,6 +225,7 @@ Providers come from three sources:
    NBS collection IDs are UUIDs (`1765043e-0a90-53e1-b0ca-931e3dee10db`); their titles are product types (`S2A-MSI-L2A`).
    The built-in record names each collection directory after the collection `title`.
    A title that is not unique among the provider's collections, or that does not match `[A-Za-z0-9][A-Za-z0-9._-]{0,127}`, is not used: that collection keeps its encoded ID as its name, and the error log names it.
+   A title that equals the encoded ID of another collection is not used either, so two collections never share a name.
    Server requests use the collection ID; `collection.json` keeps it.
    `collections=` in a query accepts the directory name and the ID.
    A path lookup accepts only the directory name.

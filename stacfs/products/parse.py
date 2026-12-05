@@ -1,13 +1,11 @@
 """The entries of an OData ``Nodes`` listing (§8.7)."""
 
-import re
 from collections.abc import Mapping
 
 from stacfs.invalid import Invalid
+from stacfs.names.pattern import PLAIN
 from stacfs.products.entry import Entry
 from stacfs.products.listing import Listing
-
-PLAIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,254}")
 
 
 def parse(doc: Mapping[str, object]) -> Listing | Invalid:

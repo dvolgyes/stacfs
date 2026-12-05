@@ -5,7 +5,6 @@ from collections.abc import Callable
 from contextlib import closing
 from errno import EACCES, EIO
 from typing import IO
-from urllib.parse import urljoin, urlsplit
 
 import httpx2
 
@@ -22,10 +21,13 @@ from stacfs.net.cloud import Cloud
 from stacfs.net.copy import copy
 from stacfs.net.fail import fail
 from stacfs.net.hosts import Hosts
+from stacfs.net.moved import moved
 from stacfs.net.ranged import ranged
 from stacfs.net.relay import Relay
 from stacfs.net.sender import Sender
+from stacfs.net.site import site
 from stacfs.net.sized import sized
+from stacfs.net.split import split
 from stacfs.net.window import Window
 from stacfs.strict import loads
 
@@ -192,7 +194,7 @@ class Fetcher:
         headers: dict[str, str],
         consume: Callable[[httpx2.Response, str], T],
     ) -> T:
-        origin = urlsplit(url)[:2]
+        origin = site(url)
         renew = True
         for _ in range(self._net.redirects + 1):
             target = self._cloud.https(url)
@@ -203,7 +205,7 @@ class Fetcher:
             ):
                 status = resp.status_code
                 if status in _MOVED and "location" in resp.headers:
-                    url = urljoin(target, resp.headers["location"])
+                    url = moved(target, resp.headers["location"])
                     if status == httpx2.codes.SEE_OTHER.value:
                         method, payload = "GET", None
                     continue
@@ -227,8 +229,8 @@ class Fetcher:
         payload: Json | None,
         headers: dict[str, str],
     ) -> tuple[httpx2.Request, Auth | None]:
-        parts = urlsplit(url)
-        if parts.scheme not in {"http", "https"} or not parts.hostname:
+        parts = split(url)
+        if parts is None or parts.scheme not in {"http", "https"} or not parts.hostname:
             raise StacError(EACCES, f"{bare(url)}: scheme not allowed")
         auth = self._auth(url)
         signed = auth.sign(url) if auth else Signed(url)
@@ -239,7 +241,7 @@ class Fetcher:
 
 
 def _login(resp: httpx2.Response, url: str, origin: tuple[str, str]) -> None:
-    crossed = urlsplit(url)[:2] != origin
+    crossed = site(url) != origin
     if crossed and resp.headers.get("content-type", "").startswith("text/html"):
         raise StacError(EACCES, f"{bare(url)}: redirected to a login page")
 

@@ -1,7 +1,9 @@
 """Resolution of one href against the location of its document (D26)."""
 
 from pathlib import Path
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import urljoin, urlunsplit
+
+from stacfs.net.split import split
 
 
 def resolve(href: object, base: str | Path) -> str | None:
@@ -22,12 +24,23 @@ def resolve(href: object, base: str | Path) -> str | None:
     """
     if not isinstance(href, str) or not href:
         return None
-    if isinstance(base, Path) or urlsplit(href).scheme:
-        url = href
-    else:
-        parts = urlsplit(base)
-        joined = urlsplit(urljoin(urlunsplit(("https", *parts[1:])), href))
-        url = urlunsplit((parts.scheme, *joined[1:]))
-    parts = urlsplit(url)
-    remote = len(parts.scheme) > 1 and parts.scheme != "file" and bool(parts.netloc)
+    given = split(href)
+    if given is None:
+        return None
+    url = href if isinstance(base, Path) or given.scheme else _join(href, base)
+    parts = split(url)
+    remote = (
+        parts is not None
+        and len(parts.scheme) > 1
+        and parts.scheme != "file"
+        and bool(parts.netloc)
+    )
     return url if remote else None
+
+
+def _join(href: str, base: str) -> str:
+    parts = split(base)
+    if parts is None:
+        return ""
+    joined = split(urljoin(urlunsplit(("https", *parts[1:])), href))
+    return urlunsplit((parts.scheme, *joined[1:])) if joined else ""

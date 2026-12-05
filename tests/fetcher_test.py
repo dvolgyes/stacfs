@@ -372,3 +372,9 @@ def test_storage_credentials_relay_to_fsspec() -> None:
     )
     assert error(lambda: f.json("memory://relay/missing.json")).code == ENOENT
     assert not server.seen
+
+
+@pytest.mark.parametrize("location", ["http://[x/", "https://a:99999/x"])
+def test_unparsable_redirect_is_refused(location: str) -> None:
+    f, _ = fetcher(reply(302, headers={"location": location}))
+    assert error(lambda: f.json(f"{A}/x")).code == EACCES

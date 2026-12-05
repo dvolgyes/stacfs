@@ -2,13 +2,13 @@
 
 from collections.abc import Callable, Mapping
 from types import MappingProxyType
-from urllib.parse import urlsplit
 
 from stacfs.auth.header import Header
 from stacfs.auth.storage import Storage
 from stacfs.config.entry import Entry
 from stacfs.config.pc import Pc
 from stacfs.invalid import Invalid
+from stacfs.net.split import split
 
 _SCHEMES = frozenset({"https", "http", "s3", "gs", "az"})
 _FIELDS = frozenset({"match", "auth", "allow_insecure"})
@@ -60,17 +60,14 @@ def _entry(item: object, where: str) -> Entry | Invalid:
     prefix = item.get("match")
     insecure = item.get("allow_insecure", False)
     auth = _auth(item.get("auth"))
-    if (
-        not isinstance(prefix, str)
-        or urlsplit(prefix).scheme not in _SCHEMES
-        or not urlsplit(prefix).netloc
-    ):
+    parts = split(prefix) if isinstance(prefix, str) else None
+    if parts is None or parts.scheme not in _SCHEMES or not parts.netloc:
         return Invalid(f"config: {where}.match must be a URL prefix")
     if not isinstance(insecure, bool):
         return Invalid(f"config: {where}.allow_insecure must be true or false")
     if auth is None:
         return Invalid(f"config: {where}.auth has an unknown type or wrong fields")
-    return Entry(prefix, auth, insecure)
+    return Entry(parts.geturl(), auth, insecure)
 
 
 def _auth(spec: object) -> Header | Storage | Pc | None:

@@ -113,3 +113,10 @@ NOW = datetime(2026, 1, 1, tzinfo=UTC)
 )
 def test_retry_wait(attempt: int, after: str | None, expected: float | None) -> None:
     assert wait(attempt, after, limit=60, now=NOW) == expected
+
+
+@pytest.mark.parametrize(
+    "url", ["http://[x/a?k=v", "https://a＃b/", "https://a:99999/x"]
+)
+def test_unparsable_urls_are_shown_without_parts(url: str) -> None:
+    assert redact(url) == bare(url) == "(invalid URL)"

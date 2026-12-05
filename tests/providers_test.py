@@ -91,7 +91,15 @@ def test_target(text: str, expected: str | Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "text", ["file://host/x.json", "https:///x", "ftp://a/x", "data:text/plain,x"]
+    "text",
+    [
+        "file://host/x.json",
+        "https:///x",
+        "ftp://a/x",
+        "data:text/plain,x",
+        "https://[x/",
+        "https://a:99999/",
+    ],
 )
 def test_refused_target(text: str) -> None:
     assert isinstance(target(text, CWD), Invalid)

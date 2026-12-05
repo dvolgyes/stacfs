@@ -3,13 +3,14 @@
 import re
 from dataclasses import dataclass, field
 from errno import EACCES, EIO
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
 import httpx2
 
 from stacfs.cache.bound import Bound
 from stacfs.cache.memo import Memo
 from stacfs.errors import StacError
+from stacfs.net.split import split
 
 _BUCKET = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
 _GCS = re.compile(r"[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]")
@@ -38,6 +39,8 @@ class Cloud:
     def https(self, url: str) -> str:
         """Return the HTTPS URL of an object-store URL; other URLs unchanged.
 
+        A URL that does not parse is returned unchanged; the request refuses it.
+
         Args:
             url: The URL.
 
@@ -48,7 +51,9 @@ class Cloud:
             StacError: ``EACCES`` for an invalid bucket name or an ``az``
                 URL, which names no storage account.
         """
-        parts = urlsplit(url)
+        parts = split(url)
+        if parts is None:
+            return url
         bucket, key = (
             parts.netloc,
             quote(parts.path.lstrip("/"), safe="/-_.~!$&'()*+,;=:@"),

@@ -1,9 +1,10 @@
 """The root of a mapped provider: a URL or a local file (§3.1)."""
 
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote
 
 from stacfs.invalid import Invalid
+from stacfs.net.split import split
 
 _REMOTE = frozenset({"http", "https", "s3", "gs", "az"})
 
@@ -19,7 +20,9 @@ def target(text: str, cwd: Path) -> str | Path | Invalid:
     Returns:
         The URL, the path, or why ``text`` is refused.
     """
-    parts = urlsplit(text)
+    parts = split(text)
+    if parts is None:
+        return Invalid("not a valid URL or path")
     if parts.scheme in _REMOTE:
         return text if parts.netloc else Invalid(f"{parts.scheme} URL without a host")
     if parts.scheme == "file":

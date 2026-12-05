@@ -201,3 +201,9 @@ allow_private_hosts: [b.internal, a.internal]
     assert shown["allow_private_hosts"] == ["a.internal", "b.internal"]
     assert json.loads(text)["limits"]["search"]["pages"] == 9999
     assert json.loads(text)["net"]["hosts"] == {"download.dataspace.copernicus.eu": 4}
+
+
+@pytest.mark.parametrize("match", ["https://[x/", "https://a:99999/"])
+def test_unparsable_credential_prefix_is_refused(match: str) -> None:
+    entry = f"{{match: '{match}', auth: {{type: planetary_computer}}}}"
+    assert "credentials[0].match" in refused(f"credentials: [{entry}]")

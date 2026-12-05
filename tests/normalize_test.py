@@ -125,3 +125,17 @@ def test_features_and_collections_are_normalized() -> None:
         {"rel": "next", "href": "https://api.example/v1/search?page=2"}
     ]
     assert out.removed == ("features[1].assets/y",)
+
+
+@pytest.mark.parametrize(
+    "href", ["http://[x/a", "//[x", "https://a＃b/", "https://a:99999/x"]
+)
+def test_unparsable_hrefs_are_removed(href: str) -> None:
+    assert resolve(href, DOC) is None
+    found = normalize(
+        {"type": "Feature", "links": [{"href": href}], "assets": {"a": {"href": href}}},
+        DOC,
+    )
+    assets = found.doc["assets"]
+    assert isinstance(assets, dict)
+    assert assets["a"] == {}

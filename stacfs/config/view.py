@@ -1,17 +1,15 @@
 """The config as ``/.stac/config.json`` shows it, without secrets (§9.5)."""
 
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
-
 from stacfs.auth.header import Header
 from stacfs.auth.storage import Storage
 from stacfs.config.model import Config
+from stacfs.net.redact import redact
 
 
 def view(config: Config) -> dict[str, object]:
     """Return every setting, with credentials reduced to prefix and type.
 
-    URLs lose their user info, and each query parameter keeps only its
-    name.
+    URLs are redacted as hrefs are (§8.6).
 
     Args:
         config: The parsed configuration.
@@ -23,15 +21,14 @@ def view(config: Config) -> dict[str, object]:
     limits = {name: dict(vars(group)) for name, group in vars(config.limits).items()}
     entries = [
         {
-            "match": _redacted(entry.match),
+            "match": redact(entry.match),
             "type": _kind(entry.auth),
             "allow_insecure": entry.insecure,
         }
         for entry in config.credentials
     ]
     providers = [
-        {"name": item.name, "target": _redacted(item.target)}
-        for item in config.providers
+        {"name": item.name, "target": redact(item.target)} for item in config.providers
     ]
     return {
         "net": net,
@@ -48,12 +45,3 @@ def _kind(auth: object) -> str:
     if isinstance(auth, Storage):
         return "storage"
     return "planetary_computer"
-
-
-def _redacted(url: str) -> str:
-    parts = urlsplit(url)
-    query = urlencode(
-        [(key, "") for key, _ in parse_qsl(parts.query, keep_blank_values=True)]
-    )
-    host = parts.netloc.rpartition("@")[2]
-    return urlunsplit((parts.scheme, host, parts.path, query, ""))

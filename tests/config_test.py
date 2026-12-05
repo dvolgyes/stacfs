@@ -196,7 +196,7 @@ allow_private_hosts: [b.internal, a.internal]
         },
     ]
     assert shown["providers"] == [
-        {"name": "own", "target": "https://stac.example/api?key=&page="}
+        {"name": "own", "target": "https://stac.example/api?key=REDACTED&page=REDACTED"}
     ]
     assert shown["allow_private_hosts"] == ["a.internal", "b.internal"]
     assert json.loads(text)["limits"]["search"]["pages"] == 9999

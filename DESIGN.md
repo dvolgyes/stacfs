@@ -1181,6 +1181,8 @@ Requirements on any transport, observed on real providers (§19.1):
 | The CDSE password stays in process memory for the whole mount, so that stacfs can log in again after the refresh token expires (3600 s). A core dump or a process with `ptrace` rights can read it. | Accepted for a user mount; the alternative is a remount every hour. | Project owner |
 | `--cdse-pass` exposes the password to other local users (§9.5). | Accepted at the owner's request; environment and `.env` are the recommended sources. | Project owner |
 | A custom auth header (not `Authorization`) follows a cross-origin redirect; httpx strips only `Authorization`. | Open in the current code; §9.4 check 3 covers it for the new transport. | Project owner |
+| libfuse keeps one extra lookup reference for a `READDIRPLUS` entry that does not fit in the reply (open libfuse PR #1666). | Accepted: at most once per path until unmount; the node is not freed early. Track the PR. | Project owner |
+| The kernel fix 9191c2c1a76a (use-after-free in `fuse_direntplus_link`, 2026-11-02) is not in Linux 7.3.6 or 7.3.7. | Accepted: the trigger needs a second dentry alias of a directory inode, and libfuse's high-level API gives one node ID per path, so stacfs does not reach it. Update the kernel when a stable release has the fix. | Operator of the host |
 
 ---
 
@@ -1192,7 +1194,7 @@ The mount uses `ro=False` (D3).
 | Callback | Behavior |
 | -- | -- |
 | `getattr` | Directories `S_IFDIR\|0o555`; files `S_IFREG\|0o444`; `filter.json` in a ready written-form query directory `S_IFREG\|0o644`; directories that can contain query directories (root, providers, collections, path-form and ready written-form query directories, views) `0o755`; symlinks `S_IFLNK\|0o777`. `st_ino` and `st_mtime` from §11. |
-| `readdir_with_offset` | Used for every directory. Entries carry monotonic offsets; result-set listings stream as pages arrive. |
+| `readdir` | Used for every directory. Returns all entries at once, every offset `0`: libfuse calls it once per `opendir` (and again on rewind) and serves the kernel's chunks from its own buffer, so one handle sees one consistent listing. A known entry carries its complete attributes, for `READDIRPLUS` (§11); any other entry carries its inode number only. |
 | `access` | `0` for `F_OK`/`R_OK` on existing paths; `W_OK` only on the writable surface; else `EACCES`. |
 | `open`, `read`, `release` | Handle registry. Data handles own an asset reader (§8); write handles own a buffer (§6.3). |
 | `readlink` | Computed target (§4.3). |
@@ -1202,7 +1204,7 @@ The mount uses `ro=False` (D3).
 | `statfs` | Synthetic read-mostly device, block size 4096. |
 | `destroy` | Close clients and caches. Removes the cache directory of the mount (§13). Not called on SIGKILL; the next mount removes the directory that such a mount left. |
 
-Class flags: `use_ns = True`, `flag_nullpath_ok = True`.
+Class flags: `use_ns = True`, `flag_nullpath_ok = True`, `use_readdir_plus = True` (D37).
 After `open`, callbacks use `fh` and do not resolve the path again.
 
 ---
@@ -1224,6 +1226,41 @@ After `open`, callbacks use `fh` and do not resolve the path again.
   Without them, a rewrite to a body with a result of the same size (`limit` 3 to 4) kept the old `status.json` in the page cache with no time bound (observed 2026-12-05).
 - The option values are starting points; §19 calibrates them.
   P2.6 verifies that mfusepy passes them to libfuse.
+
+### 11.1 Attributes with listings (`READDIRPLUS`)
+
+The kernel asks for `READDIRPLUS` by default.
+A reply entry with attributes creates the dentry and caches its attributes for `entry_timeout` and `attr_timeout`, so a following `stat` needs no `LOOKUP`.
+An entry without attributes costs one `LOOKUP` and one `getattr` when it is examined.
+
+- **Plus rule.** The vendored binding (D37) sends an entry with attributes exactly when its attribute dict holds `st_nlink`, that is, when it is the complete `getattr` result.
+  A dict with only `st_mode` and `st_ino` gives the entry type (`d_type`) and nothing more.
+  The binding sends attributes only with libfuse 3.17.1 or newer: in older libfuse 3 releases, offset-0 mode loses them (libfuse PR #896) or sends wrong entries (fixed by PR #1088).
+- **Exact.** An entry sent with attributes must equal what `getattr` returns for that path at that time.
+  A wrong `st_size` would stay in the kernel for `attr_timeout`, and with `auto_cache` a wrong `st_mtime` or `st_size` also drops the page cache.
+- **No I/O.** Each directory node offers `known()`: the children whose attributes it can give without a request (no document fetch, `HEAD`, range read, or search).
+  Its keys are a subset of the listed names.
+  A child that would need I/O is sent without attributes, and the kernel looks it up as before.
+- **One snapshot.** A directory node computes its names and its known children from one cached computation, so a listing is consistent with itself.
+
+| Directory | Sent with attributes | Sent without (looked up) |
+| -- | -- | -- |
+| Root, provider | Provider directories, `.stac/`, the provider's catalog files, collection directories | Registered written-form query directories; `.stac` files (`providers.json` can send requests) |
+| Collection | Metadata files, `summaries/`, `assets/`, item directories, `@next`, `@page/` | — |
+| Item | `item.json`, metadata files, `properties/`, `assets/`; data files whose size is declared (`file:size`) or already known | Data files of unknown size; listed assets without a usable `href` (they fail with `ENOENT`, a known defect) |
+| Asset | Metadata files; `data.*` and `size` when the size is known; `access` when the read strategy is known | The others, until a lookup makes them known |
+| Query directory, view, page directory | Item links and directories, `@next`, `@page/`, `filter.json`, `status.json`; the other result files once the result set holds the items that they show | Result files that would start or continue a search |
+
+Measured on Earth Search, `sentinel-2-l2a` with a warm object cache, before and after (median of 5 runs, 11 s apart, so path components are looked up again):
+
+| Workload | `LOOKUP` before → after | Time before → after |
+| -- | -- | -- |
+| `ls -l` of the collection | 119 → 3 | 1024 ms → 57 ms |
+| `find -ls` of one item | 595 → 7 | 6551 ms → 1066 ms |
+| `du -s` of one item | 595 → 7 | 6448 ms → 1063 ms |
+| `cp -r` of `properties/` | 4 → 4 | 881 ms → 465 ms |
+
+The kernel still sends `GETATTR` for a node after a `readlink`, `read`, or `readdir` of it, because these mark its atime stale and `statx` asks for atime; only a read-only mount avoids this, and the mount is not read-only (D3).
 
 ---
 

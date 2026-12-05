@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from pathlib import Path
 
+from stacfs.assets.rule import Rule
+
 
 @dataclass(frozen=True)
 class Spec:
@@ -13,9 +15,11 @@ class Spec:
     :ivar api: Whether the root is known to be a STAC API; a mapped provider
         is detected on first access.
     :ivar titles: Whether collection directories are named by title (D33).
+    :ivar rules: The asset rename rules of a built-in record (§8.1).
     """
 
     name: str
     target: str | Path
     api: bool = False
     titles: bool = False
+    rules: tuple[Rule, ...] = ()

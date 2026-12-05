@@ -1,0 +1,19 @@
+"""The asset data files of one item directory (§8.1, D36)."""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Table:
+    """The shown assets of an item and their file names.
+
+    :ivar keys: The asset keys shown under ``assets/``, in catalog order.
+    :ivar files: Data file name in the item directory to asset key; names
+        that two assets share are left out.
+    :ivar clashes: One error-log note per shared name.
+    """
+
+    keys: tuple[str, ...]
+    files: Mapping[str, str]
+    clashes: tuple[str, ...]

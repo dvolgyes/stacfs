@@ -46,6 +46,7 @@ Decision states used in this document:
 | D27 | Asset data files are named after the asset, `{key}.{ext}` (for example `B04.tif`), directly in the item directory. Trusted rename rules (built-in per provider, or in the config) can change the name. | DECIDED (rule format ADOPTED) | §8.1 |
 | D28 | Above the item level, a filter selects collections only by `collections` and by the collection extent (`bbox`, `datetime`). Property filters, `ids`, and CQL2 apply to items only. | DECIDED (listing a provider then needs no search per collection) | §6.5 |
 | D29 | Built-in providers: `ms_planetary_computer`, `earth_search`, `copernicus_dataspace`, `nasa_maap`, `usgs_astrogeology`, `met_nbs`. Besides the two the owner named, a provider is built in only when its data passes an anonymous read test. | DECIDED (selection); ADOPTED (names and flags) | §3.1, §19.1 |
+| D30 | Copernicus Data Space login: username and password from `--cdse-user` / `--cdse-pass`, the environment (`CDSE_USERNAME`, `CDSE_PASSWORD`), `.env.local`, or `.env`, in this order. stacfs gets an OpenID Connect token and reads data through the HTTPS OData alternate. Credentials and tokens are never logged. | DECIDED (sources, no logging); ADOPTED (token handling, data href) | §9.2 |
 
 ---
 
@@ -199,14 +200,14 @@ Providers come from three sources:
    | -- | -- | -- | -- | -- |
    | `ms_planetary_computer` | `--provider-mpc` / `--no-provider-mpc` | `https://planetarycomputer.microsoft.com/api/stac/v1` | Anonymous SAS token per storage container (D21); subscription key optional | `{key}.{ext}` |
    | `earth_search` | `--provider-earth-search` / `--no-provider-earth-search` | `https://earth-search.aws.element84.com/v1` | None; anonymous S3 in `us-west-2`. `naip` and `landsat-c2-l2` are requester-pays and need AWS credentials. | `{key}.{ext}` |
-   | `copernicus_dataspace` | `--provider-cdse` / `--no-provider-cdse` | `https://stac.dataspace.copernicus.eu/v1` | Catalog and search anonymous; data needs CDSE S3 keys (free registration) on `eodata.dataspace.copernicus.eu` (§9.6) | `{key}.{ext}` (keys are already `B04_10m`) |
+   | `copernicus_dataspace` | `--provider-cdse` / `--no-provider-cdse` | `https://stac.dataspace.copernicus.eu/v1` | Catalog and search anonymous; data needs a CDSE account (free registration): login with `--cdse-user` / `--cdse-pass` or `CDSE_USERNAME` / `CDSE_PASSWORD` (D30, §9.2) | `{key}.{ext}` (keys are already `B04_10m`) |
    | `nasa_maap` | `--provider-maap` / `--no-provider-maap` | `https://stac.maap-project.org` | None; anonymous S3 | `{key}.{ext}` |
    | `usgs_astrogeology` | `--provider-astrogeology` / `--no-provider-astrogeology` | `https://stac.astrogeology.usgs.gov/api` | None; anonymous HTTPS on S3 | `{key}.{ext}` |
    | `met_nbs` | `--provider-nbs` / `--no-provider-nbs` | `https://nbs.csw.met.no/stac` | None; anonymous HTTPS | Rule: key `WWW:DOWNLOAD-1.0-http--download` → `product.{ext}` |
 
    Selection (D29): the owner chose Earth Search and Copernicus Data Space, and asked for further NASA, USGS, and Norwegian providers only when their data is readable without an account.
    Each of the further providers passed an anonymous 16-byte range read on 2026-12-05 (§19.1).
-   Copernicus Data Space fails that test; it is built in by the owner's choice, and its data reads need credentials.
+   Copernicus Data Space fails that test; it is built in by the owner's choice, and its data reads need the login of D30.
    Rejected after the same test: NASA VEDA (`s3://veda-data-store` answers 403 without credentials), NASA CMR-STAC (Earthdata Login), USGS LandsatLook (login or requester-pays), ESA MAAP (`catalog.maap.eo.esa.int` answers 415 for item requests).
    A Planetary Computer collection that advertises `msft:requires_account` counts as account-protected only when a read with an anonymous token fails (observed 2026-12-05: `sentinel-1-rtc` advertises it, and an anonymous token reads its data).
 
@@ -817,6 +818,25 @@ credentials:
 - Signing happens inside `fetch.py`, immediately before the request.
   The signed URL is never stored in a cache key, a served file, `status.json`, an exception message, or a log line (R3, §9.5).
 
+**Copernicus Data Space login (D30).**
+Copernicus Data Space data needs an account (§19.1).
+stacfs logs in with the account's username and password, and reads data through the HTTPS OData alternate of each asset with a bearer token.
+
+| Item | Rule |
+| -- | -- |
+| Sources | Per value, the first source that has it: `--cdse-user` / `--cdse-pass`, then the process environment (`CDSE_USERNAME`, `CDSE_PASSWORD`), then `.env.local`, then `.env`. |
+| `.env` files | Read from the working directory at mount start. Parsed with `python-dotenv` (`dotenv_values`; PyPI 1.2.4, BSD-3-Clause, released 2026-10-01; checked 2026-12-05), never executed or sourced. Only `CDSE_USERNAME` and `CDSE_PASSWORD` are read; other names are ignored and are not exported. A file that group or other users can read gives a warning on stderr. |
+| Missing values | Only one of the two values → the mount stops with an error that names the missing option or variable. Neither value → no login; data reads of `copernicus_dataspace` fail with `EACCES`, and `access` says "CDSE login not configured". |
+| Login | OpenID Connect password grant: `POST https://identity.dataspace.copernicus.eu/auth/realms/CDSE/protocol/openid-connect/token` with `client_id=cdse-public`. TLS verification on; redirects not followed. The first login happens at mount when the provider is enabled and both values are present. A failure gives a warning, and the mount continues with catalog access. |
+| Refresh | The access token is replaced `token_refresh_margin_seconds` before `expires_in` with the refresh grant. When the refresh token has expired or the refresh fails, stacfs logs in again with the password. One token request is in flight at a time. |
+| Wrong credentials | A password grant that answers `invalid_grant` or another 4xx disables the login until unmount, so that stacfs does not lock the account by repetition. Data reads then fail with `EACCES`, and `access` gives the error code. Two-factor accounts are not supported; their error says so. |
+| Token use | `Authorization: Bearer` only on `https://download.dataspace.copernicus.eu/` (credential matching above; never on a redirect to another origin). A data read that answers 401 gets one new token and one retry. |
+| Data href | For `copernicus_dataspace`, the data file reads `alternate.https.href` (alternate-assets extension) when the login is configured. The `s3://eodata` href is used only with configured CDSE S3 keys (§9.6). Both hrefs pass normalization and URL policy. |
+| Connections | At most 4 concurrent connections to the download host, the CDSE per-user limit. |
+| Secrets | The username, password, access token, and refresh token are kept in memory only. They never appear in a log line, an exception message, a served file (`config.json`, `status.json`, `access`), a cache key, or the disk cache. Login errors give only the HTTP status and the OAuth `error` code. |
+
+Observed on 2026-12-05 with a test account: login 200, access token 1800 s, refresh token 3600 s, refresh 200; a ranged read of the OData `$value` of `B04_10m` answered 206 with `Content-Range: bytes 0-15/7048503`, without a redirect; the same read without a token answered 401.
+
 ### 9.3 URL policy (D8)
 
 **Normalization (D26).**
@@ -895,6 +915,9 @@ Requirements on any transport, observed on real providers (§19.1):
 - Transport errors name the URL without its query and fragment, and the failure as an HTTP status or exception type.
   They do not chain the transport exception, because its text contains the full, possibly signed, URL.
 - `auth_refresh_command` runs only from the trusted config; it is never derived from catalog data.
+- `--cdse-pass` puts the password into the process arguments, which other local users can read (`ps`, `/proc/{pid}/cmdline`) while the mount runs, and into shell history.
+  stacfs accepts it, prints a warning without the value, and `--help` recommends the environment or `.env`.
+- Debug logging of HTTP libraries is never enabled for requests to the CDSE identity server, because request bodies hold the password.
 
 ### 9.6 Residual risks
 
@@ -904,7 +927,9 @@ Requirements on any transport, observed on real providers (§19.1):
 | Secrets inside non-`href` JSON fields. | Not redacted. | Catalog provider; documented in `help.md` |
 | Agent copies data out through its other tools. | Out of scope. | Operator of the agent |
 | DNS rebinding, if a transport cannot check the connected address (§9.4 check 2). | Open until P1.5. | Project owner |
-| An `s3://` href names a bucket of a non-AWS S3 service. Copernicus Data Space hrefs are `s3://eodata/…` on `eodata.dataspace.copernicus.eu`; an AWS bucket named `eodata` also exists and belongs to someone else. | Open. stacfs must take the endpoint from the asset's `storage:schemes` or from per-catalog configuration, and never read a non-AWS bucket from AWS. Today the read fails with 403. | Project owner |
+| An `s3://` href names a bucket of a non-AWS S3 service. Copernicus Data Space hrefs are `s3://eodata/…` on `eodata.dataspace.copernicus.eu`; an AWS bucket named `eodata` also exists and belongs to someone else. | Reduced: with the D30 login, Copernicus Data Space data is read through the OData alternate, not through `s3://`. Open for CDSE S3 keys: stacfs must take the endpoint from the asset's `storage:schemes` or from the provider record, and never read a non-AWS bucket from AWS. | Project owner |
+| The CDSE password stays in process memory for the whole mount, so that stacfs can log in again after the refresh token expires (3600 s). A core dump or a process with `ptrace` rights can read it. | Accepted for a user mount; the alternative is a remount every hour. | Project owner |
+| `--cdse-pass` exposes the password to other local users (§9.5). | Accepted at the owner's request; environment and `.env` are the recommended sources. | Project owner |
 | A custom auth header (not `Authorization`) follows a cross-origin redirect; httpx strips only `Authorization`. | Open in the current code; §9.4 check 3 covers it for the new transport. | Project owner |
 
 ---
@@ -1077,7 +1102,8 @@ Expected impact, to be confirmed by a code audit:
 | `config.py`, `auth.py` | New `credentials` list mapped to fsspec `storage_options`; remove per-catalog `auth`, `read_only`, `follow_next_automatically`, `page_size`, and the custom SigV4 and SAS signing. |
 | `fetch.py` | Thin relay to fsspec (D14); add `policy.py` enforcement. |
 | `backends/` | New `Backend` protocol with cursor-based `search`. |
-| `cli.py` | `ro=False`, `use_ino=True`, kernel cache options; `--map` and the provider flags (D23). |
+| `cli.py` | `ro=False`, `use_ino=True`, kernel cache options; `--map` and the provider flags (D23); `--cdse-user`, `--cdse-pass`, and `.env` loading (D30). |
+| `auth.py` | Add the CDSE login credential (D30) next to the Planetary Computer token credential. New dependency: `python-dotenv`. |
 | New | `names.py`, `query.py`, `resultset.py`, `search.py`, `project.py`, `vrt.py`, `policy.py`, `providers.py`, `normalize.py`, `assetnames.py`. |
 
 ---
@@ -1128,6 +1154,8 @@ These parts are superseded:
 | Policy and credentials | Catalog href to `file:///etc/passwd` from an HTTP catalog or a local root → refused; `169.254.169.254` → refused; credential absent on other origins and on cross-origin redirects; redaction in `config.json`, hrefs, logs | parallel |
 | Paging (regression, every backend) | Mock server whose pages differ and that ignores `page=`: page 1 differs from page 0; no request contains `page=`; relative `next` resolved; end of links → end of result set; cross-origin, scheme-downgrade, and protocol-relative `next` links not followed; cycle stops; concurrent readers get the correct pages | parallel |
 | Token credentials (regression) | Fake token endpoint: blob URL signed, existing query kept, token reused per container and refreshed before expiry, subscription key only on the token request, look-alike hosts (`….blob.core.windows.net.evil.example`), `http`, invalid container names, and already-signed URLs not signed; malformed token response → error; no `sig` in exception text | parallel |
+| CDSE login (D30) | Fake identity server and download host: source precedence (CLI over environment over `.env.local` over `.env`, per value); only one value → mount error naming it; `.env` never sourced, other names not exported; refresh before expiry, password grant after refresh expiry; `invalid_grant` disables the login without a retry; 401 on data → one new token and one retry; bearer only on the download origin, not on a redirect to another origin; sentinel username, password, and tokens never in captured logs, exceptions, served files, or cache keys | parallel |
+| CDSE live | With `CDSE_USERNAME` and `CDSE_PASSWORD` from `.env`: login, one ranged read of an OData `$value` (206, matching `Content-Range`, JPEG 2000 signature); marked `live` | single worker |
 | `StacFS` callbacks | Direct calls without a mount | parallel |
 | Mount | Real mount: `ls`, `cat`, `readlink`, `mkdir` of a query directory lists it with the typed alias, `echo … > filter.json` twice, Python write, rename refused, `find -L` over a result set; quoted query paths from bash and zsh | single worker |
 | Real catalogs | Every provider of §19.1: landing or collection JSON, at most two pages of two items (page 1 ≠ page 0), one range read of at most 16 bytes checked against the TIFF or Parquet magic; credential-protected providers must fail with a clear error. `tests/test_live_providers.py`, marked `live`, skipped unless `--live` | single worker (`-n 0`) |
@@ -1157,13 +1185,14 @@ Re-check a row when its live test fails; providers change.
 | LINES (NZ elevation) | static | relative hrefs on S3 HTTPS | 206 | Hundreds of collections below the root |
 | USGS LandsatLook | API | HTTPS needs login; `s3://usgs-landsat` is requester-pays | login redirect | Unauthenticated HTTPS reads end at an HTML login page (D22) |
 | NASA CMR-STAC | API | HTTPS needs Earthdata Login | 401 | Collections paged |
-| Copernicus Data Space (ESA) | API | `s3://eodata` on CDSE S3; HTTPS OData alternate needs an OIDC token | S3 403 `InvalidAccessKeyId`, OData 401 without credentials | 429 under load; collections paged (443); S3 endpoint is not AWS (§9.6) |
+| Copernicus Data Space (ESA) | API | `s3://eodata` on CDSE S3; HTTPS OData alternate needs an OIDC token | S3 403 `InvalidAccessKeyId`, OData 401 without credentials; OData 206 with a login token | 429 under load; collections paged (443); S3 endpoint is not AWS (§9.6) |
 | NASA MAAP | API | `s3://nasa-maap-data-store` (public); some hrefs on other hosts | 206 | Some assets answer 404 |
 | USGS Astrogeology | API | HTTPS on public S3 | 206 | Planetary bodies (Moon, Mars, …); coordinates are not on Earth |
 | MET Norway NBS | API | HTTPS zip (SAFE) and OPeNDAP | 206 for zip; 400 for OPeNDAP | Collection IDs are UUIDs; titles are product types (`S2A-MSI-L2A`) |
 | NASA VEDA | API | `s3://veda-data-store` | 403 (regional endpoint) | Not free for byte reads; rendered tiles only |
 
-Copernicus Data Space limits each user to 4 connections and 20 MB/s; range support of its S3 service is not yet measured, because it needs credentials.
+Copernicus Data Space limits each user to 4 connections and 20 MB/s.
+With a login token, its OData `$value` answers 206 to range requests without a redirect (D30); range support of its S3 service is not yet measured, because it needs S3 keys.
 The current static backend lists only the root's direct children and does not cache documents, so Overture and LINES are covered only at fetch level until the static backend of §14 exists.
 
 ---

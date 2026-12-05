@@ -5,6 +5,7 @@ from typing import Literal
 
 from stacfs.cache.bound import Bound
 from stacfs.cache.memo import Memo
+from stacfs.data.ahead import Stream
 from stacfs.data.blocks import Blocks
 from stacfs.data.cached import cached
 from stacfs.data.remote import Remote
@@ -28,6 +29,7 @@ class Reader:
     :ivar _sizes: URL to the size from the server or the spool, or to the
         error that said the object does not exist.
     :ivar _access: URL to its strategy.
+    :ivar _streams: URL to the window of its last read, for read-ahead.
     """
 
     _remote: Remote
@@ -35,6 +37,7 @@ class Reader:
     _spool: Spool
     _sizes: Memo[str, int | StacError]
     _access: Memo[str, Access]
+    _streams: Memo[str, Stream]
 
     def __init__(
         self, remote: Remote, blocks: Blocks, spool: Spool, *, ttl: float
@@ -52,6 +55,7 @@ class Reader:
         self._spool = spool
         self._sizes = Memo(Bound(ttl=ttl, items=65536))
         self._access = Memo(Bound(ttl=ttl, items=65536))
+        self._streams = Memo(Bound(ttl=ttl, items=1024))
 
     def size(self, url: str, declared: object) -> int:
         """Return the object size: ``file:size``, else HEAD, else the spool.
@@ -136,13 +140,18 @@ class Reader:
         found = self._access.find(url)
         known = found[0] if found else None
         if known != "spool":
+            last = self._streams.find(url)
+            fetch, stream = (
+                last[0].follow(window, total) if last else (window, Stream(window))
+            )
+            self._streams.put(url, stream)
             data = cached(
-                self._blocks, url, window, total, lambda w: self._remote.read(url, w)
+                self._blocks, url, fetch, total, lambda w: self._remote.read(url, w)
             )
             if data is not None and known is None:
                 self._access.put(url, "range")
             if data is not None:
-                return data
+                return data[: stop - offset]
             self._access.put(url, "spool")
         return self._spool.read(url, window)
 

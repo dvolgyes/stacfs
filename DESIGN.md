@@ -821,6 +821,19 @@ Ranged reads are aligned to 64 KiB blocks and cached in the block cache.
 Kernel readahead adds further coalescing.
 Block size and cache size are calibrated by measurement (§19).
 
+Kernel readahead cannot grow beyond the kernel's own limit (`max_readahead`, 128 KiB here; the INIT reply can only lower it), and the kernel sends reads of at most 256 KiB.
+Over a link with a long round trip, a copy is then bound by latency, not by bandwidth.
+stacfs therefore fetches ahead for sequential reads of one object (`stacfs/data/ahead.py`):
+
+- A read that starts in the window last fetched for the object, or right after it, is sequential.
+- From the third sequential read in a row on, one request fetches 4, 8, 16, … read lengths, at most 8 MiB, into the block cache.
+- A read inside the last window fetches only its own missing blocks.
+- Any other read starts over and fetches only its own blocks.
+  Scattered reads, such as COG header and tile reads, therefore fetch no extra bytes.
+
+Measured on Earth Search (`red.tif`, 21.8 MB, from Europe to `us-west-2`): `cp` took 9.4 s without read-ahead and 3.1 s with it; `curl` took 2.5 s.
+A 512×512 window read with rasterio sent the same 6 requests with and without read-ahead.
+
 ### 8.5 VRT files (D2, option 2)
 
 `vrt/` provides GDAL VRT files whose sources are mount paths, not URLs.

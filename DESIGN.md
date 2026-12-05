@@ -53,6 +53,7 @@ Decision states used in this document:
 | D34 | MET Norway NBS zip products are shown as a directory named after the zip (`product.zip/`). The first lookup inside it reads the central directory once and caches the member attributes; entries are listed in zip order. `open` of a member starts one range stream that extracts it and then the other members in the background; a read waits until its member passes the CRC-32 check. Only extracted members are cached, for at most 3 zips, 8 GiB, and 30 minutes without use. | DECIDED (directory form, lazy open, cached attributes, zip order, stream extraction after `open` only, background extraction, serve after CRC-32, no zip kept, 3 zips, 8 GiB, 30 min, `zip_jump_bytes` 64 MiB, fsspec kept as a dependency); ADOPTED (cache on disk under `cache_dir`, one thread per zip, members through `zipfile` and `zlib` instead of fsspec `ZipFileSystem`, eviction rules) | §8.7 |
 | D35 | Disk caches live under the XDG cache directory, `$XDG_CACHE_HOME/stacfs` (default `~/.cache/stacfs`), in one directory per mount that unmount removes. | DECIDED (XDG cache directory); ADOPTED (`--cache-dir`, mode `0700` and ownership checks, one directory per mount, `flock` cleanup of directories left by killed mounts) | §13 |
 | D36 | The Copernicus Data Space product zips that the server assembles per request are hidden by default. `--cdse-zip` shows them; `--no-cdse-zip` hides them and is the default. Hidden means not listed and not resolvable (`ENOENT`). | DECIDED (hidden by default, flag pair); ADOPTED (which assets are on-demand zips) | §8.7 |
+| D37 | mfusepy 3.2.0 is vendored in `stacfs/_vendor/` with local changes: it loads libfuse 3 when installed, else libfuse 2. The hooks skip the folder. | DECIDED (vendor, hooks skip it, readdirplus); ADOPTED (libfuse 3 first) | §10, §11 |
 
 ---
 
@@ -119,7 +120,7 @@ graph TD
 
 Dependency rules:
 
-- Only `cli.py` imports mfusepy.
+- Only `cli.py` imports mfusepy, the copy in `stacfs/_vendor/` (D37).
   `StacFS` in `filesystem.py` is testable by direct calls without a mount.
 - `fetch.py` enforces `policy.py` on every request.
   No other module performs network or file I/O for catalog-derived URLs.
@@ -1208,6 +1209,9 @@ After `open`, callbacks use `fh` and do not resolve the path again.
 
 ## 11. Kernel caching and inodes (D13)
 
+- The mount loads libfuse 3 when it is installed, else libfuse 2 (D37).
+  The vendored mfusepy tries libfuse 3 first; `FUSE_LIBRARY_NAME` or `FUSE_LIBRARY_PATH` overrides the choice.
+  Only libfuse 3 offers `READDIRPLUS` and path invalidation.
 - `use_ino=True`.
   `st_ino` is the first 63 bits of a BLAKE2b hash of the canonical path, with values below 1024 shifted up.
   Stable inodes keep `find` and other tree walkers consistent across symlinks.

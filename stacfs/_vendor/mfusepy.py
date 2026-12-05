@@ -244,9 +244,7 @@ class _FuseContext:
             elif _libfuse_name := os.environ.get('FUSE_LIBRARY_NAME'):
                 _libfuse_path = find_library(_libfuse_name)
             else:
-                _libfuse_path = find_library('fuse')
-                if not _libfuse_path:
-                    _libfuse_path = find_library('fuse3')
+                _libfuse_path = find_library('fuse3') or find_library('fuse')
 
         if not _libfuse_path:
             raise OSError('Unable to find libfuse')

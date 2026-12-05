@@ -51,6 +51,7 @@ Decision states used in this document:
 | D32 | The Copernicus Data Space product is shown unpacked: `{id}/Product/` holds the SAFE tree from the OData `Nodes` listing, and `Product.zip` is not listed when the tree is available. | DECIDED (unpacked tree by default, zip only when the tree is missing); ADOPTED (directory name, availability by href form) | §8.7 |
 | D33 | MET Norway NBS collection directories are named after the collection title (`S2A-MSI-L2A`) instead of the UUID collection ID, by a trusted rule in the built-in record. | DECIDED (title names); ADOPTED (UUID fallback, `collections=` accepts both) | §3.1 |
 | D34 | MET Norway NBS zip products are shown as a directory named after the zip (`product.zip/`). The first lookup inside it reads the central directory once and caches the member attributes; entries are listed in zip order. `open` of a member starts one range stream that extracts it and then the other members in the background; a read waits until its member passes the CRC-32 check. Only extracted members are cached, for at most 3 zips, 8 GiB, and 30 minutes without use. | DECIDED (directory form, lazy open, cached attributes, zip order, stream extraction after `open` only, background extraction, serve after CRC-32, no zip kept, 3 zips, 8 GiB, 30 min, `zip_jump_bytes` 64 MiB, fsspec kept as a dependency); ADOPTED (cache on disk under `cache_dir`, one thread per zip, members through `zipfile` and `zlib` instead of fsspec `ZipFileSystem`, eviction rules) | §8.7 |
+| D35 | Disk caches live under the XDG cache directory, `$XDG_CACHE_HOME/stacfs` (default `~/.cache/stacfs`), in one directory per mount that unmount removes. | DECIDED (XDG cache directory); ADOPTED (`--cache-dir`, mode `0700` and ownership checks, one directory per mount, `flock` cleanup of directories left by killed mounts) | §13 |
 
 ---
 
@@ -900,7 +901,7 @@ The `met_nbs` record shows each zip asset as a directory with the name of its da
 - **Names.** Member paths are untrusted.
   Each path component must match `[A-Za-z0-9][A-Za-z0-9._-]{0,254}`; a member with another component (empty, `.`, `..`, or other characters) is not listed, and the error log names the item.
   Directories come from the member paths.
-  Member paths never become local paths: extracted members are stored as `{cache_dir}/zips/{n}/{index}`, where `n` is a counter per zip in this mount.
+  Member paths never become local paths: extracted members are stored as `{cache_dir}/mounts/{m}/zips/{n}/{index}` (§13), where `n` is a counter per zip in this mount.
 - **Extraction.** `open` of a member that is not yet extracted starts one stream: a closed range request from the member's local header offset to the end of the member data, before the central directory.
   One thread per zip reads the stream and extracts each member in turn into the zip cache:
   - The local header must have the zip signature, and the method and name of the central directory entry.
@@ -919,8 +920,8 @@ The `met_nbs` record shows each zip asset as a directory with the name of its da
   Otherwise the running stream ends at once, unless a read waits for its current member, then after that member; a member it leaves partial is discarded.
   A new stream starts at the requested member; the skipped members stay in the order.
   A stream that fails is retried by the transport (§9); then it restarts at the first member that is not complete, and after the retries the waiting reads fail with `EIO`.
-- **Zip cache.** The zip cache holds only extracted members on disk under `{cache_dir}/zips/`, never the zip and never compressed data.
-  It is recreated empty at mount.
+- **Zip cache.** The zip cache holds only extracted members on disk in the directory of the mount (§13), never the zip and never compressed data.
+  It starts empty at mount and is removed at unmount.
   - It holds members of at most `max_zip_products` zips (default 3).
     Extraction of another zip drops the least recently used zip: its stream stops and its members are removed.
   - Its total size is at most `zip_cache_bytes` (default 8 GiB).
@@ -1154,7 +1155,7 @@ The mount uses `ro=False` (D3).
 | `create`, `truncate`, `write`, `flush`, `unlink`, `utimens` | `filter.json` in a written-form query directory only (§6.3); elsewhere `EROFS`. |
 | `rename`, `link`, `symlink`, `chmod`, `chown`, `mknod`, `setxattr`, `removexattr` | `EROFS`. |
 | `statfs` | Synthetic read-mostly device, block size 4096. |
-| `destroy` | Close clients and caches. Not called on SIGKILL; the spool directory is recreated at mount. |
+| `destroy` | Close clients and caches. Removes the cache directory of the mount (§13). Not called on SIGKILL; the next mount removes the directory that such a mount left. |
 
 Class flags: `use_ns = True`, `flag_nullpath_ok = True`.
 After `open`, callbacks use `fh` and do not resolve the path again.
@@ -1207,14 +1208,25 @@ Result sets report reasons in `status.json` (D11).
 | Result-set cache | `(scope, query key)` | `ResultSet` | `result_ttl_seconds` (300), count-bounded LRU |
 | Block cache | `(url, block index)` | 64 KiB block | `block_cache_bytes` (128 MiB) LRU |
 | Size cache | `url` | Content length and range support | Long TTL |
-| Spool | `url` | Full object on disk | `spool_bytes` total, LRU, under `cache_dir` |
+| Spool | `url` | Full object on disk | `spool_bytes` total, LRU, under the cache directory of the mount |
 | Zip member attributes | `(url, total size)` | Central directory of a zip (§8.7) | Catalog TTL |
-| Zip cache | `(url, total size, member index)` | Extracted, checked member on disk | `max_zip_products` (3) zips, `zip_cache_bytes` (8 GiB), `zip_idle_seconds` (1800), LRU by zip, under `cache_dir/zips` (§8.7) |
+| Zip cache | `(url, total size, member index)` | Extracted, checked member on disk | `max_zip_products` (3) zips, `zip_cache_bytes` (8 GiB), `zip_idle_seconds` (1800), LRU by zip, under the cache directory of the mount (§8.7) |
 | Kernel page cache | — | File contents | §11 |
 
 Each cache provides single-flight loading: concurrent misses for one key cause one fetch.
 Caches are created by the CLI and injected into `StacFS`.
 A persistent cache across mounts is deferred (§16).
+
+**Cache directory (D35).** The disk caches live in the XDG cache directory, never in the working directory or the mount point:
+
+- `cache_dir` is `$XDG_CACHE_HOME/stacfs`; when `XDG_CACHE_HOME` is unset, empty, or not an absolute path, it is `~/.cache/stacfs` (XDG Base Directory Specification).
+  `--cache-dir` overrides it.
+- stacfs creates `cache_dir` with mode `0700`.
+  It refuses to mount when `cache_dir` is a symlink, is not a directory, is not owned by the user, or is inside the mount point.
+- Each mount uses its own directory `{cache_dir}/mounts/{m}/`, created with a random name and mode `0700`, with the subdirectories `spool/` and `zips/`.
+  So two mounts never share or remove each other's files.
+- A mount holds an exclusive `flock` on `{cache_dir}/mounts/{m}/lock` while it runs, and removes its directory at unmount.
+  At mount, stacfs removes every other mount directory whose lock it can take: a mount that ended without unmount (SIGKILL, crash) left it.
 
 ---
 
@@ -1366,6 +1378,7 @@ These parts are superseded:
 | CDSE product tree (D32) | Fake OData `Nodes` server: `Product/` listed and `Product.zip` not listed when the `Product` href has the accepted form; any other href form (other origin, `http`, no UUID, extra path) → no tree and `Product.zip` listed; one listing request per directory, none before lookup; entries with `ChildrenNumber` 0 are files with size `ContentLength`; node names outside the name pattern skipped and logged; names never decoded into a request path from the agent's input alone (lookup of an unlisted name → `ENOENT`); listing failure → `EIO` naming `assets/Product/data.zip`; file reads go to `…/$value` with ranges and the bearer token only on the download origin; listing requests carry no token | parallel |
 | NBS collection names (D33) | Fake NBS collections: unique valid titles become directory names; duplicate titles and titles outside the pattern keep the encoded ID and are logged; server requests use the ID; `collections=` accepts title and ID; path lookup by ID → `ENOENT` when a title is used | parallel |
 | NBS zip directories (D34) | Local fixture zips (deflated and stored members, names with `..`, empty and other components) behind a mock range server: listing the item directory sends no request; the first listing inside `product.zip/` reads the central directory once, later listings, lookups, and `stat` send none; invalid member paths not listed and logged; listing order equals zip order; `open` sends one stream request, the opened member is served only after its CRC-32 check, and the other members follow in the order of §8.7 without more requests; deflated and stored members byte-exact; CRC mismatch, size mismatch, output above the declared size, unknown method, and encrypted member → `EIO` for that member only; `open` within `zip_jump_bytes` waits, beyond it starts a new stream; stream failure restarts at the first incomplete member; a fourth zip drops the least recently used one; `zip_cache_bytes` reached → background stops, a requested member evicts, a member above the limit → `EIO`; idle expiry; a member held by a file handle survives eviction until `release`; another total size reloads the central directory; every request passes through the `fetch.py` mock; unreadable central directory → `EIO` naming `assets/{key}/data.zip` | parallel |
+| Cache directory (D35) | `XDG_CACHE_HOME` set, unset, empty, and relative → `$XDG_CACHE_HOME/stacfs` or `~/.cache/stacfs`; `--cache-dir` wins; directories created with mode `0700`; `cache_dir` as a symlink, a file, owned by another user, or inside the mount point → mount refused; two mounts get separate directories; a directory with a free lock is removed at mount, one with a held lock is kept; unmount removes the mount directory | parallel |
 | CDSE live | With `CDSE_USERNAME` and `CDSE_PASSWORD` from `.env`: login, one ranged read of an OData `$value` (206, matching `Content-Range`, JPEG 2000 signature); one `Product/` listing without token; marked `live` | single worker |
 | `StacFS` callbacks | Direct calls without a mount | parallel |
 | Mount | Real mount: `ls`, `cat`, `readlink`, `mkdir` of a query directory lists it with the typed alias, `echo … > filter.json` twice, Python write, rename refused, `find -L` over a result set; quoted query paths from bash and zsh | single worker |

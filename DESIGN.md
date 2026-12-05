@@ -1083,26 +1083,24 @@ A refused URL fails the dependent operation with `EACCES`, and the reason goes t
 
 ### 9.4 Transport (D14)
 
-`fetch.py` exposes one interface:
+`stacfs/net/fetcher.py` exposes one class, `Fetcher`, with four operations:
 
-```python
-class Fetcher(Protocol):
-    def get(self, url: str, span: Span | None = None) -> bytes: ...
-    def info(self, url: str) -> Info: ...
-```
+- `json(url, payload=None)`: a JSON object, by GET or by POST of `payload`, within `json_bytes`.
+- `read(url, window)`: the bytes of a window, or `None` when the object must be spooled (D22).
+- `size(url)`: the object size from HEAD, else from a one-byte range read.
+- `download(url, sink, limit)`: the whole object, written to an open file.
 
-**fsspec is the default transport.**
-`fetch.py` relays each call to fsspec with as little code as possible: `get` maps to `cat_file(url, start, end)`, `info` maps to `info(url)`.
-stacfs does not implement request signing, credential chains, or retries that fsspec or its backend (s3fs, adlfs, gcsfs, the HTTP filesystem) already provide.
-The custom S3 SigV4 and Azure SAS code of the current code base is removed.
+**fsspec is the transport for credentialed object stores.**
+`relay.py` relays each call to fsspec with as little code as possible: a window read maps to `cat_file(url, start, end)`, a size to `size(url)`.
+stacfs does not implement request signing, credential chains, or retries that the fsspec backends (s3fs, adlfs, gcsfs) already provide.
+The custom S3 SigV4 code of the earlier code base is removed.
 Exception: token credentials (§9.2, D21).
-Their tokens expire, so they cannot be fixed `storage_options`; `fetch.py` adds the current token to the URL before it relays the call.
-This is the only URL signing stacfs owns.
-The `planetary-computer` package also implements this signing; it is not yet evaluated as a dependency.
+Their tokens expire, so they cannot be fixed `storage_options`; the fetcher adds the current token to the URL or headers immediately before each request.
+This is the only signing stacfs owns.
 
-Each `credentials` entry (§9.2) becomes the `storage_options` of one fsspec filesystem instance.
-`fetch.py` selects the instance by longest-prefix match, so a credential reaches only its prefix.
-URLs with no match use an anonymous instance per protocol.
+Each `Storage` credential (§9.2) becomes the `storage_options` of one fsspec filesystem instance.
+The fetcher selects the credential by longest-prefix match, so a credential reaches only its prefix.
+Object-store URLs with no match are read anonymously over HTTPS (below).
 
 **Fallbacks, in this order:** obstore, then httpx2.
 A fallback is used only for a case where fsspec is a bad match, and only after that case is shown by a test or measurement.
@@ -1115,6 +1113,23 @@ Checks required before P1.5 is complete:
    For HTTP, the candidate mechanism is a custom resolver in the aiohttp connector passed through `client_kwargs`.
    If no mechanism works for a protocol, the DNS-rebinding gap is a residual risk for that protocol (§9.6).
 3. Show that redirects to a different origin do not carry the instance's credentials.
+
+**Recorded fallback: httpx2 for HTTP(S) and anonymous object stores.**
+fsspec remains the transport for object-store URLs that match a `Storage` credential (`stacfs/net/relay.py`).
+All other URLs go through httpx2 with the `Guarded` transport (`stacfs/net/transport.py`); anonymous `s3://` and `gs://` URLs are mapped to their public HTTPS endpoints first.
+Evidence for the fsspec mismatch (fsspec 2026.9.0, `fsspec/implementations/http.py`):
+
+- `_cat_file` with a range returns the whole body of a `200` reply without its status, so a server that ignores `Range` is not detected (D22), and a range read of a large object loads all of it into memory.
+- The HTTP filesystem needs aiohttp, which is not installed; check 2 would need a custom aiohttp resolver for each connector.
+- The filesystem logs request URLs at debug level, which can carry signed queries (§9.5).
+
+Evidence against obstore (0.12.1): its `ClientConfig` has proxy, timeout, `allow_http`, and `randomize_addresses` options, but no resolver or connect hook, so check 2 cannot be met.
+httpx2 meets the checks:
+
+1. The `Guard` network backend resolves each host itself and connects only to public or trusted addresses (check 2, tested against a local server).
+2. Redirects are followed by hand; each hop is checked against the URL policy and matched against the credentials again (check 3, tested).
+3. Residual dependency: `Guarded` replaces the private `_pool` attribute of `httpx2.HTTPTransport` to install the backend.
+   The guard tests fail if a httpx2 release changes this attribute.
 
 Requirements on any transport, observed on real providers (§19.1):
 
@@ -1489,5 +1504,4 @@ Each increment lists its test, implementation sketch, and completion check.
 
 | # | Question | Needed for | Next check |
 | -- | -- | -- | -- |
-| Q4 | Can the URL policy check the connected address under fsspec, for each protocol? | P1.5 | Prototype (§9.4 check 2) |
 | Q7 | Default values (limits, TTLs, timeouts, block size). | P4.3 | Measurement |

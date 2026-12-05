@@ -435,6 +435,7 @@ source = { editable = "." }
 dependencies = [
   { name = "click" },
   { name = "fsspec" },
+  { name = "httpcore2" },
   { name = "httpx2" },
   { name = "loguru" },
   { name = "mfusepy" },
@@ -455,6 +456,7 @@ dev = [
 requires-dist = [
   { name = "click", specifier = ">=8.4.2" },
   { name = "fsspec", specifier = ">=2026.9.0" },
+  { name = "httpcore2", specifier = ">=2.18.0" },
   { name = "httpx2", specifier = ">=2.5.0" },
   { name = "loguru", specifier = ">=0.7.3" },
   { name = "mfusepy", specifier = ">=3.1.1" },

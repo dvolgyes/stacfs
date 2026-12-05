@@ -8,6 +8,7 @@ authors = [{ name = "David Völgyes", email = "dvolgyes@deepconv.ai" }]
 dependencies = [
   "click>=8.4.2",
   "fsspec>=2026.9.0",
+  "httpcore2>=2.18.0",
   "httpx2>=2.5.0",
   "loguru>=0.7.3",
   "mfusepy>=3.1.1",

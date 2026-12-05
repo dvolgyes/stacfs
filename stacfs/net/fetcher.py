@@ -1,0 +1,250 @@
+"""HTTP requests under the URL policy, with credentials and checks (§8.2, §9)."""
+
+import time
+from collections.abc import Callable
+from contextlib import closing
+from errno import EACCES, EIO
+from typing import IO
+from urllib.parse import urljoin, urlsplit
+
+import httpx2
+
+from stacfs.auth.credential import Credential
+from stacfs.auth.prefix import select
+from stacfs.auth.scheme import Auth
+from stacfs.auth.signed import Signed
+from stacfs.auth.storage import Storage
+from stacfs.config.net import Net
+from stacfs.errors import StacError
+from stacfs.net.bare import bare
+from stacfs.net.body import body
+from stacfs.net.cloud import Cloud
+from stacfs.net.copy import copy
+from stacfs.net.fail import fail
+from stacfs.net.hosts import Hosts
+from stacfs.net.ranged import ranged
+from stacfs.net.relay import Relay
+from stacfs.net.sender import Sender
+from stacfs.net.sized import sized
+from stacfs.net.window import Window
+from stacfs.strict import loads
+
+type Json = dict[str, object]
+
+_MOVED = frozenset({301, 302, 303, 307, 308})
+_IDENTITY = "identity"
+
+
+class Fetcher:
+    """Send requests that pass the URL policy, with retries and credentials.
+
+    Redirects are followed by hand: each hop is checked and matched against
+    the credentials again, so a credential never reaches another prefix. A
+    redirect to another origin that ends in an HTML page is a login page,
+    not data. Errors name URLs without their query and never chain the
+    transport exception, whose text can hold a signed URL.
+
+    :ivar _client: HTTP client with a ``Guarded`` transport; follows no redirects.
+    :ivar _credentials: The credentials list.
+    :ivar _net: Transport settings.
+    :ivar _hosts: Concurrent request limits per host.
+    :ivar _cloud: Maps anonymous object-store URLs to HTTPS.
+    :ivar _relay: fsspec filesystems for credentialed object-store URLs.
+    :ivar _sender: Sends requests with retries.
+    """
+
+    _client: httpx2.Client
+    _credentials: tuple[Credential, ...]
+    _net: Net
+    _hosts: Hosts
+    _cloud: Cloud
+    _relay: Relay
+    _sender: Sender
+
+    def __init__(
+        self,
+        client: httpx2.Client,
+        credentials: tuple[Credential, ...],
+        net: Net,
+        *,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        """Create the fetcher.
+
+        Args:
+            client: HTTP client with a ``Guarded`` transport.
+            credentials: The credentials list.
+            net: Transport settings.
+            sleep: Waits between retries.
+        """
+        self._client = client
+        self._credentials = credentials
+        self._net = net
+        self._hosts = Hosts(net.connections, net.hosts)
+        self._cloud = Cloud(client)
+        self._relay = Relay()
+        self._sender = Sender(client, net, sleep)
+
+    def json(self, url: str, *, payload: Json | None = None) -> Json:
+        """Return the JSON object at ``url``; POST ``payload`` when given.
+
+        Args:
+            url: The document URL.
+            payload: The JSON body of a POST.
+
+        Returns:
+            The decoded object.
+
+        Raises:
+            StacError: When the reply is not a JSON object within ``json_bytes``.
+        """
+        store = self._store(url)
+        if store is not None:
+            data = self._relay.read(url, store, None, self._net.json_bytes)
+        else:
+            method = "GET" if payload is None else "POST"
+            data = self._exchange(method, url, payload, {}, self._document)
+        try:
+            value = loads(data)
+        except ValueError:
+            raise StacError(EIO, f"{bare(url)}: not JSON") from None
+        if not isinstance(value, dict):
+            raise StacError(EIO, f"{bare(url)}: JSON that is not an object")
+        return value
+
+    def read(self, url: str, window: Window) -> bytes | None:
+        """Return the bytes of ``window``, or ``None`` when the server ignores ranges.
+
+        Args:
+            url: The object URL.
+            window: The bytes to read.
+
+        Returns:
+            The bytes, or ``None`` when the object must be spooled.
+        """
+        store = self._store(url)
+        if store is not None:
+            return self._relay.read(url, store, window, window.stop - window.start)
+        headers = {"Range": window.header(), "Accept-Encoding": _IDENTITY}
+        return self._exchange(
+            "GET", url, None, headers, lambda r, u: ranged(r, u, window)
+        )
+
+    def size(self, url: str) -> int | None:
+        """Return the object size from HEAD, else from a one-byte read.
+
+        Args:
+            url: The object URL.
+
+        Returns:
+            The size in bytes, or ``None`` when no reply states it.
+        """
+        store = self._store(url)
+        if store is not None:
+            return self._relay.size(url, store)
+        found = self._exchange(
+            "HEAD", url, None, {"Accept-Encoding": _IDENTITY}, lambda r, _: sized(r)
+        )
+        if found is not None:
+            return found
+        headers = {"Range": Window(0, 1).header(), "Accept-Encoding": _IDENTITY}
+        return self._exchange("GET", url, None, headers, _loud)
+
+    def download(self, url: str, sink: IO[bytes], limit: int) -> int:
+        """Write the whole object to ``sink`` and return its size.
+
+        Args:
+            url: The object URL.
+            sink: The open binary file to write.
+            limit: The largest object accepted.
+
+        Returns:
+            The number of bytes written.
+        """
+        store = self._store(url)
+        if store is not None:
+            return self._relay.download(url, store, sink, limit)
+        headers = {"Accept-Encoding": _IDENTITY}
+        return self._exchange(
+            "GET", url, None, headers, lambda r, u: copy(r, u, sink, limit)
+        )
+
+    def _store(self, url: str) -> Storage | None:
+        found = select(self._credentials, url)
+        return found.auth if found and isinstance(found.auth, Storage) else None
+
+    def _auth(self, url: str) -> Auth | None:
+        found = select(self._credentials, url)
+        return None if found is None or isinstance(found.auth, Storage) else found.auth
+
+    def _document(self, resp: httpx2.Response, url: str) -> bytes:
+        if resp.status_code not in {200, 203}:
+            fail(resp.request.method, url, resp.status_code)
+        if resp.headers.get("content-type", "").startswith("text/html"):
+            raise StacError(EIO, f"{bare(url)}: an HTML page, not JSON")
+        return body(resp, url, self._net.json_bytes)
+
+    def _exchange[T](
+        self,
+        method: str,
+        url: str,
+        payload: Json | None,
+        headers: dict[str, str],
+        consume: Callable[[httpx2.Response, str], T],
+    ) -> T:
+        origin = urlsplit(url)[:2]
+        renew = True
+        for _ in range(self._net.redirects + 1):
+            target = self._cloud.https(url)
+            request, auth = self._request(method, target, payload, headers)
+            with (
+                self._hosts.gate(request.url.host),
+                closing(self._sender.send(request, target)) as resp,
+            ):
+                status = resp.status_code
+                if status in _MOVED and "location" in resp.headers:
+                    url = urljoin(target, resp.headers["location"])
+                    if status == httpx2.codes.SEE_OTHER.value:
+                        method, payload = "GET", None
+                    continue
+                if status == httpx2.codes.UNAUTHORIZED.value and auth and renew:
+                    renew = False
+                    if auth.renew():
+                        continue
+                _login(resp, target, origin)
+                try:
+                    return consume(resp, target)
+                except httpx2.HTTPError as exc:
+                    raise StacError(
+                        EIO, f"{method} {bare(target)}: {type(exc).__name__}"
+                    ) from None
+        raise StacError(EIO, f"{method} {bare(url)}: too many redirects")
+
+    def _request(
+        self,
+        method: str,
+        url: str,
+        payload: Json | None,
+        headers: dict[str, str],
+    ) -> tuple[httpx2.Request, Auth | None]:
+        parts = urlsplit(url)
+        if parts.scheme not in {"http", "https"} or not parts.hostname:
+            raise StacError(EACCES, f"{bare(url)}: scheme not allowed")
+        auth = self._auth(url)
+        signed = auth.sign(url) if auth else Signed(url)
+        request = self._client.build_request(
+            method, signed.url, headers=headers | dict(signed.headers), json=payload
+        )
+        return request, auth
+
+
+def _login(resp: httpx2.Response, url: str, origin: tuple[str, str]) -> None:
+    crossed = urlsplit(url)[:2] != origin
+    if crossed and resp.headers.get("content-type", "").startswith("text/html"):
+        raise StacError(EACCES, f"{bare(url)}: redirected to a login page")
+
+
+def _loud(resp: httpx2.Response, url: str) -> int | None:
+    if resp.status_code not in {200, 203, 206}:
+        fail("GET", url, resp.status_code)
+    return sized(resp)

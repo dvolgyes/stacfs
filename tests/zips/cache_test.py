@@ -1,5 +1,6 @@
 """On-demand extraction through the zip cache (§8.7, D34)."""
 
+import os
 import threading
 from pathlib import Path
 
@@ -102,6 +103,23 @@ def test_a_short_stream_counts_as_a_failure(tmp_path: Path) -> None:
     r = rig(tmp_path, Net({URL: ZIP}, cut=100), retries=0)
     with pytest.raises(StacError, match="ended early"):
         r.read(r.open(URL, "a"))
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes anywhere")
+def test_an_unwritable_cache_fails_the_read(tmp_path: Path) -> None:
+    paused = threading.Event()
+    r = rig(tmp_path, Net({URL: ZIP}, paused=paused, pause_at=0), retries=0)
+    hold = r.open(URL, "a")
+    assert r.net.blocked.wait(5)
+    (folder,) = tmp_path.iterdir()
+    folder.chmod(0o500)
+    paused.set()
+    try:
+        with pytest.raises(StacError, match="could not be written") as err:
+            r.read(hold)
+    finally:
+        folder.chmod(0o700)
+    assert err.value.code == 5
 
 
 def test_a_member_larger_than_the_cache_gives_eio(tmp_path: Path) -> None:

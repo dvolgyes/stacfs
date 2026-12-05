@@ -20,7 +20,7 @@ type Json = dict[str, Json] | list[Json] | str | int | float | bool | None
 PC_STAC = "https://planetarycomputer.microsoft.com/api/stac/v1"
 MAX_PAGES = 100
 MAX_BYTES = 64 * 1024 * 1024
-COLUMNS = ("id", "title", "start", "end", "account", "container", "requires_account")
+COLUMNS = ("id", "title", "start", "end", "account", "container", "advertised_account")
 
 
 def _page(client: httpx2.Client, url: str) -> tuple[list[Json], str | None]:
@@ -103,7 +103,7 @@ def _row(collection: dict[str, Json]) -> dict[str, str]:
         "end": span[1],
         "account": collection.get("msft:storage_account"),
         "container": collection.get("msft:container"),
-        "requires_account": str(
+        "advertised_account": str(
             collection.get("msft:requires_account") is True
         ).lower(),
     }

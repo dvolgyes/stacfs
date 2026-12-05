@@ -1192,7 +1192,9 @@ Re-check a row when its live test fails; providers change.
 | NASA VEDA | API | `s3://veda-data-store` | 403 (regional endpoint) | Not free for byte reads; rendered tiles only |
 
 Copernicus Data Space limits each user to 4 connections and 20 MB/s.
-With a login token, its OData `$value` answers 206 to range requests without a redirect (D30); range support of its S3 service is not yet measured, because it needs S3 keys.
+With a login token, its OData `$value` answers 206 to range requests without a redirect (D30).
+Measured on 2026-12-05 on one 7048503-byte `B04_10m` file: closed, open-ended (`bytes=N-`), and suffix (`bytes=-16`) ranges answer 206 with a correct `Content-Range`; a range past the end answers 416 with `bytes */7048503`; a 32-byte read at offset 500000 equals the same slice of a 1 MiB read.
+Range support of its S3 service is not yet measured, because it needs S3 keys.
 The current static backend lists only the root's direct children and does not cache documents, so Overture and LINES are covered only at fetch level until the static backend of §14 exists.
 
 ---

@@ -36,6 +36,15 @@ def view(config: Config) -> dict[str, object]:
         "credentials": entries,
         "providers": providers,
         "allow_private_hosts": sorted(config.private),
+        "asset_names": [
+            {
+                "provider": rule.provider,
+                "collection": rule.collection,
+                "key": rule.key.pattern,
+                "name": rule.name,
+            }
+            for rule in config.names
+        ],
     }
 
 

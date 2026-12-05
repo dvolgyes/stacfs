@@ -45,7 +45,9 @@ def item(
     Raises:
         StacError: ``ENOENT`` for a name that does not exist.
     """
-    table = tabulate(doc.get("assets"), source.spec.rules, where, zips=source.zips)
+    table = tabulate(
+        doc.get("assets"), (*source.rules, *source.spec.rules), where, zips=source.zips
+    )
     meta = source.projections.files(
         doc, LEVEL, mount.names, taken=frozenset(table.files)
     )

@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 
+from stacfs.assets.rule import Rule
 from stacfs.config.entry import Entry
 from stacfs.config.limits import Limits
 from stacfs.config.mapped import Mapped
@@ -17,6 +18,7 @@ class Config:
     :ivar credentials: The ``credentials`` list.
     :ivar providers: The ``providers`` list.
     :ivar private: Hosts allowed to resolve to private addresses (``allow_private_hosts``).
+    :ivar names: The asset rename rules (``asset_names``), in order.
     """
 
     net: Net = field(default_factory=Net)
@@ -24,3 +26,4 @@ class Config:
     credentials: tuple[Entry, ...] = ()
     providers: tuple[Mapped, ...] = ()
     private: frozenset[str] = frozenset()
+    names: tuple[Rule, ...] = ()

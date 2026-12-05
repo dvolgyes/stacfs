@@ -61,7 +61,9 @@ def build(plan: Plan, spool: Path, stack: ExitStack) -> Stacfs:
     )
     fetcher = Fetcher(client, found, config.net)
     log = ErrorLog()
-    providers = sources(plan.specs, fetcher, config.limits, log, zips=plan.zips)
+    providers = sources(
+        plan.specs, fetcher, config.limits, log, zips=plan.zips, rules=config.names
+    )
     cache = config.limits.cache
     reader = Reader(
         fetcher,

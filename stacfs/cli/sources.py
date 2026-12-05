@@ -2,6 +2,7 @@
 
 from functools import partial
 
+from stacfs.assets.rule import Rule
 from stacfs.backends.api import Api
 from stacfs.backends.cached import Cached
 from stacfs.backends.detect import Detected
@@ -22,6 +23,7 @@ def sources(
     log: ErrorLog,
     *,
     zips: bool,
+    rules: tuple[Rule, ...] = (),
 ) -> dict[str, Source]:
     """Return the providers by directory name.
 
@@ -35,6 +37,7 @@ def sources(
         limits: Cache lifetimes and scan limits.
         log: The error log of the mount.
         zips: Whether the Copernicus Data Space shows on-demand zips.
+        rules: The asset rename rules of the config, for every provider.
 
     Returns:
         Directory name to provider.
@@ -46,6 +49,7 @@ def sources(
             Cached(_backend(spec, fetcher, limits, log), limits.lifetimes),
             "https" if spec == cdse else None,
             zips=zips and spec == cdse,
+            rules=rules,
         )
         for spec in specs
     }

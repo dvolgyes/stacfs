@@ -760,13 +760,14 @@ asset_names:
 
 `match` globs apply to encoded provider and collection names; `key` is a full match on the asset key.
 
-- Rules are tried in order; the first rule whose `match` and `key` both match gives the name.
+- Rules are tried in order, the config rules before those of the built-in provider records; the first rule whose `match` and `key` both match gives the name.
   No match gives the default name.
 - `name` is a template.
   Its fields are the named groups of `key`, `key` itself, `ext`, and `common_name` (from `eo:bands` or STAC 1.1 `bands`).
   A field name is a plain identifier; attribute and index access (`{x.y}`, `{x[0]}`) is refused when the config loads.
   A template that refers to a field without a value does not apply, and the next rule is tried.
 - Asset keys are matched only when they are at most 1024 characters long.
+- The config is refused at load when a `key` is not a valid regular expression or a `name` field is not a plain name; `/.stac/config.json` shows the loaded rules.
 - When two assets of one item get the same name, neither gets a file in the item directory; both stay readable in `assets/{key}/`, and the error log names them.
 
 Collection assets get only `assets/{key}/data.{ext}`, because a file in the collection directory could conflict with item IDs.

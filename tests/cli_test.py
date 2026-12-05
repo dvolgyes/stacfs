@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack
@@ -14,6 +15,7 @@ import pytest
 from click.testing import CliRunner
 from loguru import logger
 
+from stacfs.assets.rule import Rule
 from stacfs.auth.account import Account
 from stacfs.auth.cdse import Cdse
 from stacfs.auth.header import Header
@@ -221,11 +223,12 @@ def test_config_credentials_come_first_and_replace_builtins() -> None:
 def test_sources_read_cdse_data_through_https_alternates() -> None:
     fetcher = Fetcher(offline(), (), Net())
     specs = (BUILTINS["cdse"], BUILTINS["mpc"], Spec("own", "https://x.example/c.json"))
-    found = sources(specs, fetcher, Limits(), ErrorLog(), zips=True)
-    assert {n: (s.alternate, s.zips) for n, s in found.items()} == {
-        "copernicus_dataspace": ("https", True),
-        "ms_planetary_computer": (None, False),
-        "own": (None, False),
+    rule = Rule(re.compile("B04"), "red.{ext}")
+    found = sources(specs, fetcher, Limits(), ErrorLog(), zips=True, rules=(rule,))
+    assert {n: (s.alternate, s.zips, s.rules) for n, s in found.items()} == {
+        "copernicus_dataspace": ("https", True, (rule,)),
+        "ms_planetary_computer": (None, False, (rule,)),
+        "own": (None, False, (rule,)),
     }
 
 

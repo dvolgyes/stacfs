@@ -91,7 +91,7 @@ def _row(collection: dict[str, Json]) -> dict[str, str]:
         node = node.get(key) if isinstance(node, dict) else None
     match node:
         case [[start, None, *_], *_]:
-            span: tuple[Json, Json] = (start, "open")
+            span: tuple[object, object] = (start, "open")
         case [[start, end, *_], *_]:
             span = (start, end)
         case _:

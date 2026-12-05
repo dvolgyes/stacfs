@@ -4,6 +4,7 @@ from errno import ENOENT
 
 from stacfs.errors import StacError
 from stacfs.nodes.blob import Blob
+from stacfs.nodes.filtered import filtered
 from stacfs.nodes.folder import Folder
 from stacfs.nodes.mount import Mount
 from stacfs.nodes.node import Node
@@ -27,7 +28,7 @@ def resolve(mount: Mount, location: Location) -> Node:
             error when a source fails.
     """
     if location.kind != "object":
-        raise StacError(ENOENT, "")
+        return filtered(mount, location)
     parts = location.parts
     if not parts:
         return Folder(lambda: [META, *mount.sources], writable=True)

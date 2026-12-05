@@ -7,13 +7,16 @@ from stacfs.backends.doc import Doc
 from stacfs.errors import StacError
 from stacfs.nodes.asset import asset
 from stacfs.nodes.blob import Blob
-from stacfs.nodes.firstpage import firstpage
 from stacfs.nodes.folder import Folder
 from stacfs.nodes.item import item
+from stacfs.nodes.itemnames import itemnames
+from stacfs.nodes.listing import listing
 from stacfs.nodes.mount import Mount
 from stacfs.nodes.nested import nested
 from stacfs.nodes.node import Node
+from stacfs.nodes.pages import pages
 from stacfs.nodes.source import Source
+from stacfs.paths.reserved import NEXT, PAGES
 from stacfs.project.files import files
 from stacfs.project.levels import LEVELS
 
@@ -55,6 +58,9 @@ def collection(
         return nested(mount, doc.get(head), rest[1:])
     if head == "assets":
         return _asset(mount, source, doc, rest[1:])
+    if head in {NEXT, PAGES}:
+        walk = listing(mount, source, cid)
+        return pages(mount, walk, rest, path="/" + "/".join(rest), home="")
     if head in LEVEL.fixed or head in meta:
         if head in meta and len(rest) == 1:
             return Blob(meta[head])
@@ -73,8 +79,10 @@ def _entries(
     first += [k for k in ("summaries", "assets") if isinstance(doc.get(k), dict)]
     shown = [*first, *(n for n in meta if n != "collection.json")]
     taken = LEVEL.fixed | set(shown)
-    ids = (mount.names.name(i) for i in firstpage(source.backend, cid))
-    return shown + [i for i in ids if i not in taken]
+    page = listing(mount, source, cid).page(1)
+    ids = itemnames(mount.names, page) if page is not None else []
+    more = [NEXT] if page is not None and page.cursor is not None else []
+    return [*shown, *(i for i in ids if i not in taken), *more, PAGES]
 
 
 def _asset(mount: Mount, source: Source, doc: Doc, rest: tuple[str, ...]) -> Node:

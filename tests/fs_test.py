@@ -2,6 +2,7 @@
 
 import os
 import stat as st
+from dataclasses import replace
 from errno import EACCES, EBADF, EINVAL, EIO, EISDIR, ENOENT, ENOTDIR, EROFS
 from pathlib import Path
 
@@ -161,13 +162,7 @@ def test_unexpected_failure_is_logged_eio(tmp_path: Path) -> None:
 
     mount = make(tmp_path, zips=False)
     spec = mount.sources["cdse"].spec
-    mount = Mount(
-        {"cdse": Source(spec, Broken())},
-        mount.names,
-        mount.reader,
-        mount.meta,
-        mount.log,
-    )
+    mount = replace(mount, sources={"cdse": Source(spec, Broken())})
     ops = build(mount)
     assert errno(lambda: ops.readdir_with_offset("/cdse/a%2Fb", 0, 0)) == EIO
     log = mount.log.text()
@@ -191,12 +186,6 @@ def test_domain_failure_is_logged_with_its_reason(tmp_path: Path) -> None:
 
     mount = make(tmp_path, zips=False)
     spec = mount.sources["cdse"].spec
-    mount = Mount(
-        {"cdse": Source(spec, Refusing())},
-        mount.names,
-        mount.reader,
-        mount.meta,
-        mount.log,
-    )
+    mount = replace(mount, sources={"cdse": Source(spec, Refusing())})
     assert errno(lambda: build(mount).readdir_with_offset("/cdse/a%2Fb", 0, 0)) == EIO
-    assert "collection a/b: no search here" in mount.log.text()
+    assert "/cdse/a%2Fb\tno search here" in mount.log.text()

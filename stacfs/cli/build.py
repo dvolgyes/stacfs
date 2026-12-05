@@ -26,6 +26,7 @@ from stacfs.net.guard import Guard
 from stacfs.net.transport import Guarded
 from stacfs.nodes.mount import Mount
 from stacfs.providers.builtins import BUILTINS
+from stacfs.results.registry import Results
 
 
 def build(plan: Plan, spool: Path, stack: ExitStack) -> Stacfs:
@@ -66,8 +67,16 @@ def build(plan: Plan, spool: Path, stack: ExitStack) -> Stacfs:
         Spool(spool, fetcher, size=cache.spool, largest=cache.largest),
         ttl=lifetimes.item,
     )
-    files = meta(config, providers, log, zips=plan.zips)
-    mount = Mount(providers, Names(), reader, files, log, plan.zips)
+    results = Results(config.limits.search, ttl=lifetimes.result)
+    mount = Mount(
+        providers,
+        Names(),
+        reader,
+        meta(config, providers, log, zips=plan.zips),
+        log,
+        results,
+        plan.zips,
+    )
     if plan.account and BUILTINS["cdse"] in plan.specs:
         _login(cdse)
     return Stacfs(

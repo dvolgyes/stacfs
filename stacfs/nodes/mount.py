@@ -7,6 +7,7 @@ from stacfs.data.reader import Reader
 from stacfs.errorlog import ErrorLog
 from stacfs.names.registry import Names
 from stacfs.nodes.source import Source
+from stacfs.results.registry import Results
 
 
 @dataclass(frozen=True)
@@ -18,6 +19,7 @@ class Mount:
     :ivar reader: Reads asset data.
     :ivar meta: File name in ``/.stac`` to its content producer.
     :ivar log: The error log of the mount (D12).
+    :ivar results: The result sets of queries and collection listings (§5).
     :ivar zips: Whether on-demand zips are shown (``--cdse-zip``, D36).
     """
 
@@ -26,4 +28,5 @@ class Mount:
     reader: Reader
     meta: Mapping[str, Callable[[], bytes]]
     log: ErrorLog
+    results: Results
     zips: bool = False

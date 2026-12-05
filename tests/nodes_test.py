@@ -1,5 +1,6 @@
 """Nodes of the direct mapping: root, providers, collections, items, assets (§3, §4, §7, §8)."""
 
+from dataclasses import replace
 from errno import EIO, ENOENT
 from pathlib import Path
 from typing import IO
@@ -10,6 +11,7 @@ from stacfs.backends.capabilities import Capabilities
 from stacfs.backends.cursor import Cursor
 from stacfs.backends.doc import Doc
 from stacfs.backends.page import Page
+from stacfs.config.search import Search
 from stacfs.data.blocks import Blocks
 from stacfs.data.reader import Reader
 from stacfs.data.spool import Spool
@@ -28,6 +30,7 @@ from stacfs.nodes.source import Source
 from stacfs.paths.parse import parse
 from stacfs.providers.spec import Spec
 from stacfs.query.model import Query
+from stacfs.results.registry import Results
 
 TIF = "https://data.example/x/B04.tif"
 ZIP = (
@@ -130,9 +133,9 @@ def make(tmp_path: Path, *, zips: bool) -> Mount:
         ),
         "nbs": Source(Spec("nbs", "https://y/", titles=True), Backend()),
     }
-    return Mount(
-        sources, Names(), reader, {"help.md": lambda: b"help\n"}, ErrorLog(), zips
-    )
+    meta = {"help.md": lambda: b"help\n"}
+    results = Results(Search(), ttl=60.0)
+    return Mount(sources, Names(), reader, meta, ErrorLog(), results, zips)
 
 
 def node(mount: Mount, path: str) -> Node:
@@ -177,6 +180,7 @@ def test_collection_precedence(mount: Mount) -> None:
         "title",
         "S2A_1",
         "%2Ehidden",
+        "@page",
     ]
     assert cat(mount, "/cdse/a%2Fb/summaries/gsd.json") == b"[\n  10\n]\n"
     assert ls(mount, "/cdse/a%2Fb/assets/thumb") == [
@@ -238,7 +242,6 @@ def test_data_files(mount: Mount) -> None:
         "/cdse/a%2Fb/collection.json/x",
         "/cdse/a%2Fb/@next",
         "/.stac/nope",
-        "/cdse/a%2Fb/?q=ids=S2A_1",
     ],
 )
 def test_missing(mount: Mount, path: str) -> None:
@@ -262,7 +265,7 @@ def test_unlistable_collection_is_eio(mount: Mount) -> None:
     sources = dict(mount.sources) | {
         "cdse": Source(Spec("cdse", "https://x/", api=True), Refusing())
     }
-    other = Mount(sources, mount.names, mount.reader, mount.meta, mount.log)
+    other = replace(mount, sources=sources)
     with pytest.raises(StacError) as err:
         ls(other, "/cdse/a%2Fb")
     assert err.value.code == EIO

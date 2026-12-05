@@ -1,738 +1,864 @@
-# stac_fs — Design Plan (mfusepy-based)
+# stac_fs — Design
 
-> **Status:** Design only. No implementation yet.
-> Grounded in `stac_fs.md` (spec), the mfusepy developer guide, and the
-> `tboardfs` case study (`../deepconv.ai/tboardfs`).
+> **Status:** Revised design, 2026-12-05.
+> Not implemented.
+> The code in `stac_fs/` predates this revision and does not implement it (§17).
+> Where this document and `stac_fs.md` disagree, this document is authoritative (§18).
+
+Decision states used in this document:
+
+- **DECIDED** — the user made the decision.
+- **ADOPTED** — the decision corrects a defect found in the 2026-12-05 design review, or follows directly from a DECIDED item.
+- **OPEN** — evidence or a user decision is still missing.
 
 ---
 
-## 1. Architectural overview
+## 0. Decision log
 
-stac_fs is a **read-mostly virtual filesystem** that mounts one or more STAC
-catalogs (dynamic STAC API or static STAC) as a POSIX tree.
+| ID | Decision | State | Section |
+| -- | -- | -- | -- |
+| D1 | Queries are accepted in two forms: encoded in the path (`q/key=value/...`) and as a written `query.json`. Both forms resolve to the same result set. | DECIDED | §6, [ADR-0001](docs/adr/0001-query-interface.md) |
+| D2 | Asset data is read only through the mount. Generated VRT files reference mount paths. The agent never receives pre-signed URLs, `/vsicurl/` paths, or credentials. | DECIDED | §8 |
+| D3 | Mount with `ro=False`. Every mutating callback returns `EROFS` except the named-query surface. | ADOPTED (required by D1) | §10 |
+| D4 | One `ResultSet` abstraction for collection listings and all query scopes. Forward-only cursor pagination. No `page_N` directories. | ADOPTED (fixes random-access paging defect) | §5 |
+| D5 | One canonical directory per item: `/{cat}/collections/{coll}/items/{id}/`. Result sets contain symlinks whose targets are computed, not written by hand. | ADOPTED (fixes broken symlink targets) | §4.3 |
+| D6 | One reversible encoding for every name that comes from catalog data. | ADOPTED (fixes name collisions) | §4.2 |
+| D7 | Credentials bind to URL prefixes, not to catalogs. | ADOPTED (security) | §9.2 |
+| D8 | URLs taken from catalog JSON pass a scheme and host policy before any fetch. | ADOPTED (security) | §9.3 |
+| D9 | Query-parameter values in every served `href` are redacted. | ADOPTED (follows D2) | §8.6 |
+| D10 | STAC objects are projected into directories by one generic rule instead of hand-picked file lists. | DECIDED | §7 |
+| D11 | Every result set exposes `status.json`. | ADOPTED (required by D1: `release` cannot report errors) | §5.2 |
+| D12 | A mount-wide error log at `/.stac/errors.log`. | DECIDED | §12 |
+| D13 | Kernel caching through `auto_cache` and explicit timeouts; stable inodes with `use_ino=True`. | ADOPTED (fixes caching claims that did not hold) | §11 |
+| D14 | fsspec is the transport, with minimal wrapping; obstore, then httpx2, only where fsspec is a bad match. | DECIDED | §9.4 |
+| D15 | Unexpected exceptions map to `EIO`, not mfusepy's default `EINVAL`. | ADOPTED | §12 |
+| D16 | Browse tiles (`browse/{z}/{x}/{y}.png`) are removed from scope. | DECIDED | §16 |
+| D17 | Backends are synchronous. | DECIDED (original design) | §14 |
+| D18 | rasterio and hypothesis are approved as test or runtime dependencies; pydantic is approved as a runtime dependency. Each needs a registry check before it is added. | DECIDED | §19 |
 
-### Primary use case: direct catalog mapping
+---
 
-The core operation is **direct mapping**: mount a catalog → browse collections →
-navigate to a specific item by ID → inspect its metadata → read pixel data from
-its assets. An agent knows (or discovers via `ls`) a collection and item ID, then
-drills in:
+## 1. Purpose and scope
+
+stac_fs mounts one or more STAC catalogs as a POSIX directory tree for AI agents.
+It supports dynamic STAC APIs and static STAC catalogs.
+The agent reads small text files to discover and select data, and reads pixels through the mount.
+The agent never handles credentials.
+
+**Primary use:** direct mapping.
+The agent goes from catalog to collection to item to asset, and reads pixel windows with GDAL or rasterio on mount paths.
+This path needs no query state.
+
+**Secondary use:** queries.
+The agent selects items by space, time, and properties through path-encoded queries or `query.json` (D1).
+
+**Non-goals:**
+
+- Writes to catalogs (STAC Transactions).
+- Derived pixel products such as previews, clipped windows, or statistics (§16).
+- Any form of credential or signed URL handed to the agent (D2).
+
+**Platform constraint:** stac_fs needs FUSE (`/dev/fuse`) on Linux.
+Containers and sandboxes without FUSE access cannot use it.
+
+---
+
+## 2. Architecture
+
+stac_fs is **a filesystem as a function of path**.
+No tree is built eagerly, because catalogs contain millions of items.
+
+1. `paths.py` parses a path into a typed `Location`.
+   Parsing is pure and performs no I/O.
+2. `nodes.py` maps a `Location` to a node that lists children and produces bytes lazily.
+3. `filesystem.py` implements the FUSE callbacks as resolve → node → dispatch.
+
+```mermaid
+graph TD
+    cli[cli.py: mount boundary, mfusepy] --> fs[filesystem.py: callbacks]
+    fs --> paths[paths.py: path to Location]
+    fs --> nodes[nodes.py: Location to node]
+    paths --> names[names.py: name encoding]
+    paths --> query[query.py: query model]
+    nodes --> project[project.py: JSON projection]
+    nodes --> rs[resultset.py: result sets]
+    nodes --> search[search.py: named queries]
+    nodes --> assets[assets.py: data proxy]
+    nodes --> vrt[vrt.py: VRT generation]
+    rs --> query
+    rs --> backends[backends/: API and static]
+    search --> query
+    backends --> fetch[fetch.py: transport]
+    assets --> fetch
+    fetch --> policy[policy.py: URL policy and credentials]
+    policy --> auth[auth.py: credential providers]
+    config[config.py] -.injected.-> cli
+    cache[cache.py] -.injected.-> nodes
+```
+
+Dependency rules:
+
+- Only `cli.py` imports mfusepy.
+  `StacFS` in `filesystem.py` is testable by direct calls without a mount.
+- `fetch.py` enforces `policy.py` on every request.
+  No other module performs network or file I/O for catalog-derived URLs.
+- All state (caches, registries, clients) is injected into `StacFS`.
+  No module-level mutable state.
+
+---
+
+## 3. Namespace
 
 ```
-/{cat}/collections/{coll}/items/{item_id}/assets/B04/data.tiff
+/
+├── .stac/
+│   ├── config.json            resolved config, secrets redacted (§9.5)
+│   ├── catalogs.json          catalogs and connection status
+│   ├── help.md                path grammar, query keys, write rules
+│   └── errors.log             last N errors (D12)
+├── q/...                      global path query, all catalogs (§6.2)
+├── search/{name}/             global named query (§6.3)
+└── {cat}/
+    ├── catalog.json           root catalog object
+    ├── conformance.txt        API only: one conformance class per line
+    ├── queryables.json        API only, when the server offers it
+    ├── collections/
+    │   └── {coll}/
+    │       ├── collection.json         full object; projection files (§7)
+    │       ├── summaries/{key}
+    │       ├── queryables.json         API only, when offered
+    │       ├── items/
+    │       │   └── {id}/               canonical item directory (§4.3)
+    │       │       ├── item.json       full object; projection files (§7)
+    │       │       ├── properties/{key}
+    │       │       ├── assets/{key}/
+    │       │       │   ├── asset.json
+    │       │       │   ├── href        redacted (§8.6)
+    │       │       │   ├── type
+    │       │       │   ├── roles.json
+    │       │       │   ├── size        bytes, when known
+    │       │       │   ├── access      range | spool, with notes (§8.2)
+    │       │       │   └── data.{ext}  byte-exact proxy (§8.1)
+    │       │       └── vrt/
+    │       │           ├── true_color.vrt
+    │       │           └── {k1}+{k2}+....vrt   resolvable, not listed (§8.5)
+    │       ├── q/...                   collection path query
+    │       └── search/{name}/          collection named query
+    ├── q/...                           catalog path query
+    └── search/{name}/                  catalog named query
 ```
 
-This is the **hot path**. It involves zero search, zero pagination, zero state.
-Every component (`PathResolver`, `CatalogBackend`, `CogProxy`) is optimized for
-this: given a structured path, fetch the JSON object, proxy the range reads.
+Removed relative to `stac_fs.md`:
+`.catalog/` (its files move to `{cat}/`), `items/page_N/`, `items/.pagination/`, `browse/` (D16), `.warning` sibling files (replaced by `access`), and `search_schema.json` (§6.4).
 
-### Advanced feature: search
+---
 
-Search (`search/{query}/...`) is an **advanced feature** layered on top. Agent
-workflows that start with `mkdir search/my_query; echo '{...}' > query.json`
-work identically to the spec's §5 lifecycle, but the filesystem is fully useful
-without ever creating a search directory. The search lifecycle introduces the
-only mutable surface (`mkdir`, writing `query.json`, `unlink`, `rmdir`);
-everywhere else the filesystem is `EROFS`.
+## 4. Paths
 
-Two deployment modes are unified behind one directory grammar:
+### 4.1 Grammar
 
-| Mode | Source | Search mechanism |
-|---|---|---|
-| `stac_api` | REST `/search` endpoint | Server-side search, paginated |
-| `static_stac` | Tree of JSON files (file/http/s3/azure) | Client-side filtering, paginated linear scan |
+| Path | Location |
+| -- | -- |
+| `/` | `Root` |
+| `/.stac/{file}` | `MetaFile(file)` |
+| `/{cat}` | `CatalogRoot(cat)` |
+| `/{cat}/{catalog.json,conformance.txt,queryables.json}` | `CatalogFile(cat, file)` |
+| `/{cat}/collections` | `CollectionsDir(cat)` |
+| `/{cat}/collections/{coll}` | `CollectionDir(cat, coll)` |
+| `/{cat}/collections/{coll}/{file}` | `ObjectFile(collection, path)` |
+| `/{cat}/collections/{coll}/items` | `ItemsDir(cat, coll)` |
+| `/{cat}/collections/{coll}/items/{id}/...` | `ItemDir` / `ObjectFile(item, path)` / `AssetDir` / `AssetFile` / `VrtFile` |
+| `{scope}/q/{seg}/.../{seg}` | `QueryDir(scope, segments)` |
+| `{scope}/q/{seg}/.../{file}` | `ResultFile(scope, segments, file)` |
+| `{scope}/q/{seg}/.../items/...` | `ResultLink(scope, segments, ref)` |
+| `{scope}/search` | `SearchRoot(scope)` |
+| `{scope}/search/{name}` | `NamedQueryDir(scope, name)` |
+| `{scope}/search/{name}/{file}` | `NamedQueryFile(scope, name, file)` |
+| `{scope}/search/{name}/items/...` | `ResultLink(scope, named=name, ref)` |
 
-> **Implication for priority:** In the build plan (§18), direct mapping (path
-> router, backends, COG proxy, item/asset nodes) comes **first**. Search
-> lifecycle, controlled mutations, symlinks, and browse tiles are **Phase 3**.
+`{scope}` is `/` (global), `/{cat}` (catalog), or `/{cat}/collections/{coll}` (collection).
+Any path that does not match the grammar resolves to `ENOENT`.
+Existence of the referenced objects is checked by the node layer, not by the parser.
 
-### Core architectural decision: no eager tree
+### 4.2 Name encoding (D6)
 
-`tboardfs` builds a full in-memory virtual tree dict and walks it in callbacks.
-**That model is rejected for stac_fs** because STAC catalogs contain millions
-of items (Sentinel-2: 20M+). Eager materialization would exhaust daemon memory
-and make `ls` catastrophic.
+Collection IDs, item IDs, asset keys, property keys, and summary keys come from untrusted catalog data.
+One function pair, `encode(name)` and `decode(name)` in `names.py`, converts them to file names and back.
 
-Instead, stac_fs is **a filesystem as a function of path**:
+`encode` percent-encodes these characters and keeps all other characters:
 
-1. A **path namespace router** (`paths.py`) parses every FUSE path into a typed
-   `Location` (catalog / collection / item / asset / search / browse / meta).
-2. Each `Location` resolves to a **virtual node** (`nodes.py`) that knows how to
-   *list its children lazily* and *materialize its bytes lazily*.
-3. The three core callbacks (`getattr`, `readdir`, `read`) are thin: resolve →
-   node → dispatch. No global tree is ever built.
+- `%` (the escape character itself),
+- `/` and NUL (invalid in POSIX names),
+- a leading `.` (prevents `.`, `..`, and hidden names).
 
-Lazy regions fetch from the backend on first access and cache the result. Pages
-(`items/page_N/`) are fetched only when `ls`'d. Count queries are triggered only
-by reading `.pagination/count.txt`.
+Colons are valid in Linux file names, so `eo:cloud_cover` stays `eo:cloud_cover`.
+The earlier `:` → `__` mapping is dropped, because it cannot be reversed.
 
-### Mount-boundary separation (from tboardfs)
+If an encoded name exceeds 255 bytes, `encode` returns its first 200 bytes, then `~`, then 16 hex digits of a SHA-256 hash of the full name.
+`names.py` records the long name when it lists it.
+A lookup of a hashed name that was never listed resolves to `ENOENT`.
 
-Domain logic never imports mfusepy. The CLI creates the concrete operations
-class at the mount boundary:
+Catalog names come from the trusted config.
+`config.py` rejects catalog names that `encode` would change.
+
+**Reserved names win.**
+In a directory that mixes fixed entries and projected keys, a key that equals a fixed entry name is not projected; it stays readable in the full JSON file.
+
+### 4.3 Canonical items and symlinks (D5)
+
+Each item has exactly one canonical directory: `/{cat}/collections/{coll}/items/{id}/`.
+
+A result set's `items/` directory contains symlinks to canonical directories.
+Its layout follows the scope, because STAC item IDs are unique only within a collection:
+
+| Scope | Link path inside the result set |
+| -- | -- |
+| collection | `items/{id}` |
+| catalog | `items/{coll}/{id}` |
+| global | `items/{cat}/{coll}/{id}` |
+
+The symlink target is computed as `posixpath.relpath(canonical_dir, posixpath.dirname(link_path))`.
+The depth varies with the number of query segments, so no target is written by hand.
+Example: from `/{cat}/collections/{coll}/q/bbox=…/items/{id}` the target is `../../../items/{id}`.
+
+The collection `items/` directory resolves any ID on lookup.
+Its listing shows the first `browse_limit` items (default 100) of the collection's default result set (§5) in server order.
+More items are reachable through `q/limit=N/`.
+
+By-ID resolution:
+
+- **STAC API:** `GET /collections/{coll}/items/{id}`.
+- **Static STAC:** (1) the ID index filled during traversal, (2) the best-practice layout `{collection_dir}/{id}/{id}.json`, (3) a bounded traversal (`static_scan_limit`).
+  If all three fail, the lookup resolves to `ENOENT` and the reason goes to the error log.
+
+---
+
+## 5. Result sets (D4)
+
+### 5.1 Model
+
+A `ResultSet` is identified by `(scope, canonical_query)` and is immutable for its lifetime.
+It holds the pages fetched so far and the cursor to the next page.
+A collection's `items/` listing is the result set of the empty query at collection scope.
+
+Pagination is forward-only.
+STAC API pages are reached through `next` links, including links that carry a POST body.
+Static catalogs are reached through item and child links.
+No page can be addressed by number.
+
+`limit` bounds the number of items a result set exposes.
+The default is `default_limit` (100); the maximum is `max_limit` (1000).
+
+A result set is executed lazily, on the first read of `count.txt`, `context.json`, `results.tsv`, `results.geojson`, or `items/`.
+Reading `query.json` or `status.json` does not execute it.
+
+A result set is a snapshot.
+After `result_ttl_seconds` (default 300), the next access executes it again.
+The `st_mtime` of its files is the execution time.
+
+### 5.2 Files in every result-set directory
+
+| File | Content |
+| -- | -- |
+| `query.json` | In `q/` directories: the canonical query, read-only. In `search/{name}/`: the bytes the agent wrote. |
+| `status.json` | `{"state": "pending" \| "ok" \| "partial" \| "error", "executed_at", "warnings": [], "error": {...} \| null, "request": {...}}`. Always readable. |
+| `count.txt` | Matched count as an integer, or `unknown`. |
+| `context.json` | `{"matched", "matched_kind": "exact" \| "estimate" \| "unknown", "returned", "limit"}` |
+| `results.tsv` | Header row, then one row per item: `rank`, `catalog`, `collection`, `id`, `datetime`, then the columns in `tsv_columns` (default `eo:cloud_cover`, `platform`, `gsd`, `proj:code`). Empty cell when absent. |
+| `results.geojson` | FeatureCollection of the exposed items, hrefs redacted (§8.6). |
+| `items/` | Symlinks (§4.3). |
+
+`results.tsv` carries the server's order.
+`ls items/` sorts names, so it cannot show rank.
+
+When the state is `error`, reads of `count.txt`, `context.json`, `results.*`, and `items/` fail with `EIO`.
+`status.json` explains the error.
+
+### 5.3 Counts
+
+The count comes from `numberMatched` (exact) or the context extension's `matched`.
+If the server provides neither, the count is `unknown`.
+stac_fs never sends `limit=0`: the STAC API item-search specification sets the minimum `limit` to 1.
+
+### 5.4 Execution by capability
+
+The query is sent to the server in the strongest form the server supports:
+
+1. CQL2 filter (`filter` conformance class), or
+2. the `query` extension, or
+3. local evaluation.
+
+**Local evaluation** applies when the server cannot evaluate a constraint, and always for static catalogs.
+The local evaluator scans the items in source order up to `static_scan_limit` (default 10 000).
+If the scan stops at that limit, the state is `partial` and `status.json` says how many items were scanned.
+
+`sortby` without server sort support is an error, because sorting a bounded scan does not give the top results.
+
+Item objects from a result set seed the item cache only if the query has no `fields` restriction.
+Partial items must not answer canonical item reads.
+
+### 5.5 Global scope
+
+A global query runs once per catalog in a bounded thread pool.
+With `sortby`, the per-catalog results are merged by sort key (k-way merge).
+Without `sortby`, results are concatenated in config order.
+`limit` applies to the total.
+A catalog that fails makes the state `partial`; `status.json` lists the failure per catalog.
+Results from different catalogs are not deduplicated.
+
+---
+
+## 6. Queries (D1)
+
+### 6.1 Query model
+
+`query.py` defines one immutable `Query`:
+
+| Field | Meaning |
+| -- | -- |
+| `collections` | Collection IDs (catalog and global scope only). |
+| `ids` | Item IDs. |
+| `bbox` | 4 or 6 numbers. |
+| `datetime` | Instant or interval; either end may be open. |
+| `filters` | List of `(property, operator, value)`; operators `eq ne lt le gt ge in`. |
+| `cql2` | CQL2 text, AND-combined with `filters`. |
+| `sortby` | List of `(property, direction)`. |
+| `limit` | Integer, `1 ≤ limit ≤ max_limit`. |
+| `passthrough` | Item-search fields that the path form cannot express (`intersects`, `fields`, `query`), from `query.json` only. |
+
+The canonical form has sorted keys, sorted `filters`, and normalized numbers.
+The result-set key is the SHA-256 of the canonical JSON.
+Two queries with the same canonical form share one result set.
+
+### 6.2 Path form
+
+Each segment below `q/` adds one constraint.
+Segment order does not change the query.
+
+| Segment | Meaning | Example |
+| -- | -- | -- |
+| `bbox=w,s,e,n` | Bounding box | `bbox=13.2,52.4,13.6,52.6` |
+| `datetime=a..b` | Interval; `a..` and `..b` are open-ended; a single value is an instant | `datetime=2024-06-01..2024-08-31` |
+| `collections=a,b` | Collections (catalog and global scope) | `collections=sentinel-2-l2a` |
+| `ids=a,b` | Item IDs | `ids=S2A_…,S2B_…` |
+| `{prop}@{op}={value}` | Property comparison | `eo:cloud_cover@lt=20` |
+| `sortby=+p,-q` | Sort order | `sortby=+eo:cloud_cover` |
+| `limit=N` | Result bound | `limit=10` |
+| `filter={cql2-text}` | CQL2 text, percent-encoded | `filter=platform%3D%27sentinel-2a%27` |
+
+Rules:
+
+- Keys and values are percent-decoded.
+  `/` inside a value must be written as `%2F`.
+- A value is parsed as a JSON scalar when it is valid JSON; otherwise it is a string.
+  `20` is a number, `true` is a boolean, `0042` and `sentinel-2a` are strings, `%220042%22` is the string `0042`.
+- `@` separates property and operator, because `@` does not occur in STAC property names.
+- Repeated `{prop}@{op}` segments are AND-combined.
+  A repeated scalar key (`bbox`, `datetime`, `limit`, `sortby`) resolves to `ENOENT`.
+- An unknown key or a malformed value resolves to `ENOENT`; the reason goes to the error log.
+- Every query directory is a result-set directory (§5.2).
+  `readdir` lists only the result-set files; refinements are resolvable but not listed.
+- The read-only `query.json` in each query directory shows the canonical query.
+  It is the bridge from the path form to the `query.json` form.
+
+Example:
+
+```bash
+cd /mnt/stac/earth_search/collections/sentinel-2-l2a/q
+cat bbox=13.2,52.4,13.6,52.6/datetime=2024-06-01..2024-08-31/eo:cloud_cover@lt=20/sortby=+eo:cloud_cover/limit=10/results.tsv
+```
+
+### 6.3 `query.json` form
+
+Named queries live under `{scope}/search/{name}/`.
+`search.py` keeps a registry of `name → written bytes` per scope; the result set comes from §5.
+
+| Operation | Behavior |
+| -- | -- |
+| `mkdir search/{name}` | Creates an empty entry. `name` must be unchanged by `encode`. |
+| `create`, `open(O_WRONLY\|O_TRUNC)`, `truncate(0)` on `query.json` | Allowed. Allocates a write buffer on the handle. |
+| `write` | Writes into the handle's buffer at the given offset. |
+| `flush` | Best effort: if the buffer is not valid JSON, returns `EINVAL`. |
+| `release` | Commits the buffer: parses the STAC item-search body into a `Query`, stores the bytes. Errors go to `status.json`. |
+| `read query.json` | Returns the bytes last committed. |
+| `unlink query.json` | Clears the entry; the result-set files disappear. |
+| `rmdir search/{name}` | Removes the entry, with or without a committed query. |
+| `utimens query.json` | Accepted, no effect (`touch` works). |
+| Any other create, `rename`, `link`, `symlink` | `EROFS`. |
+
+Supported write commands: `cat > query.json`, `echo '…' > query.json`, `tee query.json`, Python `open(…, "w")`.
+Editors that save through a temporary file and `rename` are not supported; `help.md` says so.
+
+Many shells ignore errors from `close()`.
+`status.json` is therefore the authoritative place for validation and execution errors.
+
+The body uses STAC item-search syntax (`bbox`, `datetime` with `/`, `intersects`, `collections`, `ids`, `filter`, `filter-lang`, `query`, `sortby`, `limit`, `fields`).
+Named queries are kept in memory and are lost at unmount.
+
+### 6.4 Validation
+
+`query.py` validates structure locally: types, `bbox` length, `datetime` syntax, `limit` range, and operator names.
+The server validates semantics.
+On a server error, `status.json` contains the HTTP status and the server's error body, with secrets redacted.
+
+`/{cat}/queryables.json` and `/{cat}/collections/{coll}/queryables.json` show the server's queryables, when offered.
+The earlier `search_schema.json` is removed: STAC APIs do not publish a JSON Schema for the search body, and the old design fetched it from the mount's own path.
+
+---
+
+## 7. Object projection (D10)
+
+One rule converts catalog, collection, item, and asset objects into directories.
+
+1. `{type}.json` holds the full object (`catalog.json`, `collection.json`, `item.json`, `asset.json`), with hrefs redacted (§8.6).
+2. Each top-level key that is not a reserved name becomes an entry:
+   - a scalar becomes a file named `{key}`: strings as raw text, other scalars as JSON literals, each followed by a newline;
+   - an array or object becomes a file named `{key}.json`.
+3. These containers become directories, and their keys follow rule 2 one level deep:
+   `properties/` (item), `summaries/` (collection), `assets/` (item and collection).
+4. Each `assets/{key}/` directory also has the asset files from §8.
+
+Examples: `items/{id}/properties/eo:cloud_cover` contains `12.4`, `items/{id}/bbox.json` contains the bbox array, `collections/{coll}/description` contains the description text.
+
+This rule replaces the hand-picked file lists of `stac_fs.md` (`datetime.txt`, `bbox.geojson`, `keywords.txt`, `href.txt`, …).
+STAC extensions appear without code changes.
+
+The size of a projected file requires its object.
+`getattr` on projected files therefore fetches the object once and serves it from the cache afterwards.
+
+---
+
+## 8. Asset data access (D2)
+
+### 8.1 `data.{ext}`
+
+`data.{ext}` is a byte-exact proxy of the remote object.
+A FUSE `read(offset, size)` maps to a ranged read of the same bytes.
+stac_fs does not parse TIFF structure: GDAL issues its own reads for headers, IFDs, and tiles.
+
+`ext` comes from the suffix of the href's URL path (query string ignored).
+If there is no suffix, `ext` comes from the MIME map in `constants.py`, else `bin`.
+
+### 8.2 Read strategy
+
+The `access` file reports the strategy for the asset.
+
+| Strategy | When | Behavior |
+| -- | -- | -- |
+| `range` | The server answers a Range request with 206 | Ranged reads through the block cache (§13). |
+| `spool` | The server ignores Range (answers 200) | The object streams once into the disk spool; reads serve from the spool. Objects above `max_spool_bytes` (default 2 GiB) fail with `EIO`. |
+
+`access` also notes when a TIFF asset is not marked cloud-optimized, because ranged reads then work but are inefficient.
+Detection happens on the first read and is cached per URL.
+
+### 8.3 Size
+
+`st_size` of `data.{ext}` comes from, in order:
+
+1. the asset's `file:size`,
+2. one cached HEAD request (single-flight per URL),
+3. the spool, for objects without `Content-Length` and below `max_spool_bytes`.
+
+If none succeeds, `getattr` fails with `EIO`.
+stac_fs never reports size 0 for a real object, because GDAL then treats the file as empty.
+
+### 8.4 Read coalescing
+
+Ranged reads are aligned to 64 KiB blocks and cached in the block cache.
+Kernel readahead adds further coalescing.
+Block size and cache size are calibrated by measurement (§19).
+
+### 8.5 VRT files (D2, option 2)
+
+`vrt/` provides GDAL VRT files whose sources are mount paths, not URLs.
+
+- `vrt/true_color.vrt` is listed when the item has assets with the common names `red`, `green`, and `blue` (from `eo:bands` or STAC 1.1 `bands`).
+- `vrt/{k1}+{k2}+….vrt` resolves for any combination of data assets, in the given band order.
+  Asset keys are encoded (§4.2), and a `+` inside a key is written as `%2B`.
+
+Each band is a `SimpleSource` with `<SourceFilename relativeToVRT="1">../assets/{key}/data.{ext}</SourceFilename>`.
+GDAL opens the VRT, then reads every source through the mount.
+No URL and no credential appears in a VRT.
+
+The VRT grid comes from STAC metadata only:
+
+- shape and geotransform from `proj:shape` and `proj:transform`,
+- CRS from `proj:code`, `proj:epsg`, or `proj:wkt2`,
+- data type and nodata from `raster:bands` or STAC 1.1 `bands`.
+
+Assets with different resolutions share the finest grid; coarser sources are scaled through `SrcRect` and `DstRect`.
+Assets with different CRS, or with missing metadata, make the VRT resolve to `ENOENT`, and the reason goes to the error log.
+stac_fs does not probe file headers to build VRTs in this version.
+
+### 8.6 Href redaction (D9)
+
+Every `href` served to the agent is redacted.
+This covers the `href` file and every `href` field in served JSON (`links`, `assets`, `results.geojson`).
+
+- Every query-parameter value is replaced by `REDACTED`; parameter names stay.
+- User info (`user:password@`) is removed.
+
+Fetches use the original href.
+Redacted hrefs serve provenance only; the agent reads data through `data.{ext}` and `vrt/`.
+
+### 8.7 Not provided
+
+Pre-signed URLs, `/vsicurl/` paths, and credentials in the agent's environment are not provided (D2).
+Adding them later is additive and would need a new decision.
+
+---
+
+## 9. Transport, credentials, and URL policy
+
+### 9.1 Threat model
+
+| Element | Trust | Notes |
+| -- | -- | -- |
+| Config file | Trusted | Written by the operator. May contain secrets and `auth_refresh_command`. |
+| Catalog JSON (API responses, static files) | Untrusted | May reference any URL, contain any name, and contain text aimed at the agent. |
+| Agent | Partly trusted | May be steered by catalog text (prompt injection). Must not obtain credentials. |
+| Protected assets | — | Operator credentials, local files, internal network services. |
+
+Requirements:
+
+- R1: A credential is sent only to the URL prefix it is configured for.
+- R2: A URL from catalog JSON cannot make stac_fs read local files or internal services, unless the config allows it.
+- R3: No credential or signed URL reaches any file the agent can read.
+
+### 9.2 Credentials (D7)
+
+Credentials form a top-level list, matched against each request URL:
+
+```yaml
+credentials:
+  - match: https://stac.internal.example.com/
+    auth: {type: header, header: X-API-Key, value: '${INTERNAL_STAC_KEY}'}
+  - match: s3://my-bucket/stac/
+    auth: {type: aws_profile, profile: stac-reader}
+```
+
+- Scheme, host, and port must be equal; the path must start with the `match` path at a `/` boundary.
+- The longest matching prefix wins.
+  A URL with no match is fetched without credentials.
+- Credentials are matched again on each redirect hop.
+  A credential never follows a redirect to a different origin.
+- A credential is never sent over `http://` unless its entry sets `allow_insecure: true`.
+
+This replaces the per-catalog `auth` block of `stac_fs.md`.
+Asset hosts often differ from catalog hosts; a per-catalog credential would leak to them.
+
+### 9.3 URL policy (D8)
+
+`policy.py` checks every URL that comes from catalog JSON before `fetch.py` opens it.
+
+- **Schemes:** `https`, `http`, and the object-store schemes the transport supports (`s3`, `az`, `gs`).
+  `file` is allowed only when the catalog root is a `file` URL and the real path of the target lies under the real path of the catalog root directory.
+- **Hosts:** after DNS resolution, loopback, link-local (including `169.254.169.254`), private, unique-local, multicast, and unspecified addresses are refused.
+  Exceptions: hosts of configured catalog URLs, and hosts listed in `allow_private_hosts`.
+  The check applies to the address actually connected, so DNS rebinding cannot bypass it.
+- **Redirects:** at most 5; each hop passes the same policy.
+- **Size:** JSON responses above `max_json_bytes` (default 64 MiB) are refused.
+
+A refused URL fails the dependent operation with `EACCES`, and the reason goes to the error log.
+
+### 9.4 Transport (D14)
+
+`fetch.py` exposes one interface:
 
 ```python
-# stac_fs/cli.py
-from mfusepy import FUSE, Operations
-from stac_fs.filesystem import StacFS
-
-class MountedStacFS(StacFS, Operations):
-    """Concrete mfusepy operations class."""
-
-FUSE(MountedStacFS(...), str(mountpoint), foreground=foreground, ro=True)
+class Fetcher(Protocol):
+    def get(self, url: str, span: Span | None = None) -> bytes: ...
+    def info(self, url: str) -> Info: ...
 ```
 
-`StacFS` is fully testable without a live mount: unit tests call `getattr`,
-`readdir`, `read`, `mkdir`, `write`, `unlink` directly on the object, exactly as
-`tboardfs.tests` does for `TensorBoardFS`.
+**fsspec is the default transport.**
+`fetch.py` relays each call to fsspec with as little code as possible: `get` maps to `cat_file(url, start, end)`, `info` maps to `info(url)`.
+stac_fs does not implement request signing, credential chains, or retries that fsspec or its backend (s3fs, adlfs, gcsfs, the HTTP filesystem) already provide.
+The custom S3 SigV4 and Azure SAS code of the current code base is removed.
+
+Each `credentials` entry (§9.2) becomes the `storage_options` of one fsspec filesystem instance.
+`fetch.py` selects the instance by longest-prefix match, so a credential reaches only its prefix.
+URLs with no match use an anonymous instance per protocol.
+
+**Fallbacks, in this order:** obstore, then httpx2.
+A fallback is used only for a case where fsspec is a bad match, and only after that case is shown by a test or measurement.
+Each use of a fallback is recorded in this section with its reason.
+
+Checks required before P1.5 is complete:
+
+1. Confirm in the package registry that fsspec and the selected backends exist, are maintained, and are the intended packages.
+2. Show that the URL policy (§9.3) applies to the address that is actually connected, including after redirects.
+   For HTTP, the candidate mechanism is a custom resolver in the aiohttp connector passed through `client_kwargs`.
+   If no mechanism works for a protocol, the DNS-rebinding gap is a residual risk for that protocol (§9.6).
+3. Show that redirects to a different origin do not carry the instance's credentials.
+
+### 9.5 Secrets
+
+- `${ENV_VAR}` substitution happens at config load.
+- `/.stac/config.json` and logs redact auth fields, URL user info, and query-parameter values.
+- `auth_refresh_command` runs only from the trusted config; it is never derived from catalog data.
+
+### 9.6 Residual risks
+
+| Risk | Disposition | Owner |
+| -- | -- | -- |
+| Catalog text steers the agent (prompt injection). | Not preventable by a filesystem. Impact is limited by R3. | Operator of the agent |
+| Secrets inside non-`href` JSON fields. | Not redacted. | Catalog provider; documented in `help.md` |
+| Agent copies data out through its other tools. | Out of scope. | Operator of the agent |
+| DNS rebinding, if a transport cannot check the connected address (§9.4 check 2). | Open until P1.5. | Project owner |
 
 ---
 
-## 2. Path namespace router (the core / hardest sub-problem)
+## 10. FUSE callbacks
 
-### Grammar
+The mount uses `ro=False` (D3).
+`ro=True` would make the kernel refuse all writes before any callback runs, which would disable `query.json`.
 
-The virtual path is a positional grammar. Each segment narrows the location.
-Colons in STAC property names map to `__` in filenames (e.g. `eo:cloud_cover`
-→ `eo__cloud_cover.json`).
+| Callback | Behavior |
+| -- | -- |
+| `getattr` | Directories `S_IFDIR\|0o555`; files `S_IFREG\|0o444`; `query.json` in a named query `S_IFREG\|0o644`; `search/` and `search/{name}/` directories `0o755`; symlinks `S_IFLNK\|0o777`. `st_ino` from §11. |
+| `readdir_with_offset` | Used for every directory. Entries carry monotonic offsets; result-set listings stream as pages arrive. |
+| `access` | `0` for `F_OK`/`R_OK` on existing paths; `W_OK` only on the writable surface; else `EACCES`. |
+| `open`, `read`, `release` | Handle registry. Data handles own an asset reader (§8); write handles own a buffer (§6.3). |
+| `readlink` | Computed target (§4.3). |
+| `mkdir`, `rmdir`, `create`, `truncate`, `write`, `flush`, `unlink`, `utimens` | Named-query surface only (§6.3); elsewhere `EROFS`. |
+| `rename`, `link`, `symlink`, `chmod`, `chown`, `mknod`, `setxattr`, `removexattr` | `EROFS`. |
+| `statfs` | Synthetic read-mostly device, block size 4096. |
+| `destroy` | Close clients and caches. Not called on SIGKILL; the spool directory is recreated at mount. |
 
-```
-/                                          → ROOT
-/.stac/{config.json,catalogs.json}         → META_GLOBAL
-/{cat}                                     → CATALOG_ROOT
-/{cat}/.catalog/{catalog.json,...}         → CATALOG_META
-/{cat}/collections                         → COLLECTIONS_DIR
-/{cat}/collections/{coll}                  → COLLECTION
-/{cat}/collections/{coll}/{collection.json,extent.json,description.md,
-                          license.txt,keywords.txt,providers.json,
-                          summaries.json}                  → COLLECTION_FILE
-/{cat}/collections/{coll}/summaries/{prop}.json           → SUMMARY_FILE
-/{cat}/collections/{coll}/items                           → ITEMS_DIR
-/{cat}/collections/{coll}/items/.pagination/{page_size,count}.txt
-/{cat}/collections/{coll}/items/page_{N}                  → ITEMS_PAGE
-/{cat}/collections/{coll}/items/page_{N}/{item}           → ITEM
-/{cat}/collections/{coll}/items/{item}        ← CANONICAL BY-ID (see §9)
-/{cat}/collections/{coll}/items/page_{N}/{item}/{item.json,bbox.geojson,
-                          datetime.txt,properties.json}    → ITEM_FILE
-/{cat}/collections/{coll}/items/.../{item}/assets/{key}/{asset.json,href.txt,
-                          roles.txt,type.txt,size.txt,data.{ext}} → ASSET_FILE
-/{cat}/collections/{coll}/browse/{z}/{x}/{y}.png          → BROWSE_TILE
-/{cat}/collections/{coll}/search/{query}                  → SEARCH_DIR (coll)
-/{cat}/collections/{coll}/search/{query}/{query.json,count.txt,
-                          results.geojson,context.json}    → SEARCH_FILE
-/{cat}/collections/{coll}/search/{query}/items/{item}     → SEARCH_SYMLINK
-/{cat}/search/{query}/...                                 → SEARCH_DIR (catalog)
-/search/{query}/...                                       → SEARCH_DIR (global)
-```
-
-### `Location` model
-
-A frozen dataclass (sum type). The resolver returns one variant or raises
-`FileNotFoundError` (translated to `ENOENT` by the caller). Variants:
-
-- `Root`, `MetaGlobal(file)`, `CatalogRoot(cat)`
-- `CatalogMeta(cat, file)`, `CollectionsDir(cat)`, `Collection(cat, coll)`
-- `CollectionFile(cat, coll, file)`, `SummaryFile(cat, coll, prop)`
-- `ItemsDir`, `ItemsPaginationFile(cat, coll, file)`, `ItemsPage(cat, coll, n)`
-- `Item(cat, coll, item, *, via_page)` / `ItemFile(...)`
-- `AssetDir`, `AssetFile(cat, coll, item, key, file)`
-- `BrowseTile(cat, coll, z, x, y)`
-- `SearchDir(scope, query)`, `SearchFile(scope, query, file)`, `SearchSymlink(scope, query, item)`
-
-where `scope ∈ {Collection(cat,coll), Catalog(cat), Global}`.
-
-### Resolution strategy
-
-`PathResolver.resolve(path) -> Location`:
-
-1. Normalize via `posixpath.normpath`, split into parts (reuse tboardfs's
-   `_Paths.path_parts` pattern).
-2. Match top-level: `.stac` → meta; `search` → global search; else catalog.
-3. Within a catalog, match the fixed sub-structure (`collections`, `search`,
-   `.catalog`) positionally.
-4. Within `collections/{coll}`, branch on `items` / `search` / `browse` /
-   `summaries` / known meta files / else `ENOENT`.
-5. Within `items`, distinguish `page_{N}` (numeric suffix) from a bare item id
-   (canonical by-id path, §9) and `.pagination`.
-
-The resolver is **pure**: it only parses structure, performs no I/O. Existence
-of the referenced object (does this collection exist? this item?) is checked by
-the node layer with backend calls + cache. This separation keeps the resolver
-trivially testable and avoids network calls during path parsing.
+Class flags: `use_ns = True`, `flag_nullpath_ok = True`.
+After `open`, callbacks use `fh` and do not resolve the path again.
 
 ---
 
-## 3. Virtual node model
+## 11. Kernel caching and inodes (D13)
 
-`nodes.py` defines a `Node` abstraction returned by a `NodeProvider` keyed on
-`Location` variant:
-
-| Node kind | `is_dir` | children source | bytes source |
-|---|---|---|---|
-| `DirNode` | yes | provider.list_children(loc) | — |
-| `FileNode` | no | — | provider.materialize(loc) |
-| `SymlinkNode` | no | — | `readlink` target string |
-| `ControlNode` | no | — | `b""` (like tboardfs `.cache`) |
-
-`StacFS._lookup(path)` = `resolver.resolve(path)` → `provider.node_for(loc)`.
-`provider` holds references to backends, caches, and the search registry.
-
-Children are listed lazily and **sorted deterministically** (alphabetical for
-items/pages; fixed order for meta files) so `readdir` output is stable.
+- `use_ino=True`.
+  `st_ino` is the first 63 bits of a BLAKE2b hash of the canonical path, with values below 1024 shifted up.
+  Stable inodes keep `find` and other tree walkers consistent across symlinks.
+- Mount options: `auto_cache`, `entry_timeout=10`, `attr_timeout=10`, `negative_timeout=1`.
+  `auto_cache` keeps the page cache across opens while `st_mtime` and `st_size` are unchanged.
+- `st_mtime` of a file is the time its content was produced: object fetch or result-set execution.
+- Consequence: a changed `status.json` can appear stale for up to `attr_timeout` seconds.
+- The option values are starting points; §19 calibrates them.
+  P2.6 verifies that mfusepy passes them to libfuse.
 
 ---
 
-## 4. mfusepy callback mapping
-
-| Callback | Behavior | Notes |
-|---|---|---|
-| `getattr(path, fh=None)` | Resolve → node. Dir: `S_IFDIR\|0o555`, nlink=2. File: `S_IFREG\|0o444`, `st_size=len(materialize())` for small synthetic files; for `data.{ext}` use cached Content-Length (HEAD once) or asset `size.txt`. Symlink: `S_IFLNK\|0o777`, `st_size=len(target)`. `use_ns=True` → integer ns timestamps. | `st_size` for data assets must avoid a HEAD per stat (see §7). |
-| `readdir(path, fh)` | Resolve to `DirNode`; return `[".","..", *sorted(children)]`. For **large dirs** (`items/page_N`, search `items/`, `collections`) use `readdir_with_offset` instead (see §5). | |
-| `readdir_with_offset(path, offset, fh)` | Yield entries with monotonic offsets so libfuse can resume. Required for any directory that may exceed the filler buffer (~tens of entries) — item pages and search result dirs. | Per `readdir_with_offset.py` example. |
-| `open(path, flags)` | Validate path exists & is a file. Return an integer handle registered in `HandleRegistry` (§6). For `data.{ext}`, the handle owns a `CogProxySession`. For `query.json` write, the handle owns a `WriteBuffer`. `0` is acceptable for trivial synthetic files (no per-handle state needed). | Default `raw_fi=False`. |
-| `read(path, size, offset, fh)` | Resolve → `FileNode`. Synthetic files: slice materialized bytes. `data.{ext}`: `CogProxy.read_range(offset, size)` (§7). Raise `EISDIR` for dirs. | |
-| `release(path, fh)` | Close handle: end COG session, discard write buffer (writes are committed in `write`/`flush`). | |
-| `readlink(path)` | Resolve to `SearchSymlink`; return canonical target path (§9). | |
-| `mkdir(path, mode)` | Allow only under a `search/` parent; create a `SearchDir` entry in `SearchRegistry` (empty, no query yet). Else `EROFS`. | |
-| `create(path, mode, fi=None)` | Allow only for `query.json` inside an existing `SearchDir`; allocate `WriteBuffer` handle. Else `EROFS`. | |
-| `open(..., O_WRONLY)` on `query.json` | Same as create path; handle owns `WriteBuffer`. | |
-| `write(path, data, offset, fh)` | Append to the handle's `WriteBuffer`. Return `len(data)`. Only valid for `query.json` handles; else `EROFS`. | |
-| `flush(path, fh)` | For `query.json`: when the buffer is complete (final flush on close), validate JSON against search schema and, on success, trigger search via `SearchRegistry.commit(query_path, bytes)` (§8). | |
-| `unlink(path)` | Allow only for `query.json` (clears that search's results) or a `search/{query}` dir's control file. Else `EROFS`. | Mirrors tboardfs controlled-mutation pattern. |
-| `rmdir(path)` | Allow only for an empty `search/{query}` dir (removes the search workspace). Else `EROFS`. `ENOTEMPTY` if results present (or auto-clear? — see open question Q3). | |
-| `symlink(target, source)` | `EROFS` (search symlinks are system-generated, not user-created). | |
-| `rename(old,new)` | `EROFS`. | |
-| `truncate`, `chmod`, `chown`, `mknod`, `write` (non-query) | `EROFS`. | |
-| `statfs(path)` | Synthetic `statvfs`: large `f_blocks/f_bfree`, block size 4096. Reports a generous read-only device. | |
-| `utimens(path, times=None)` | `EROFS` (or no-op `0` for query.json mtime). | |
-| `destroy(path)` | Close all HTTP sessions, flush caches, release backends. | |
-
-### Class attributes
-
-```python
-class StacFS:
-    use_ns = True              # integer nanosecond timestamps
-    # nothreads=False in production; nothreads=True in dev/tests
-```
-
-We do **not** enable null-path mode (`flag_nullpath_ok`) initially: path
-resolution is cheap (pure parse) and we want `path` available in every callback
-for simplicity. Revisit if profiling shows path re-resolution is hot.
-
----
-
-## 5. Large directories: `readdir_with_offset`
-
-Item pages (up to `page_size`, default 100) and search result `items/` (up to
-`search_limit`, default 500) can exceed libfuse's filler buffer. Per the mfusepy
-docs, plain `readdir` restarting at 0 each call is insufficient for these.
-
-Implement `readdir_with_offset(path, offset, fh)` for:
-- `collections/` (could be hundreds),
-- `items/page_N/` (up to page_size),
-- `search/{q}/items/` (up to search_limit),
-- `items/.pagination/` (tiny, but uniform code path).
-
-Entries get monotonically increasing offsets starting at 1 (per the
-`readdir_with_offset.py` example). The provider returns a sorted, indexed list
-and the callback slices `[offset:]`.
-
-For small fixed meta directories (`.stac/`, `.catalog/`, collection root files)
-plain `readdir` is fine.
-
----
-
-## 6. File-handle model
-
-`HandleRegistry` (in `filesystem.py` or `handles.py`): a thread-safe map
-`int fh → Handle` with a monotonic counter. Handles:
-
-| Handle type | Owns | Used by |
-|---|---|---|
-| `SyntheticHandle` | nothing (or pre-materialized bytes) | metadata files |
-| `CogHandle` | `CogProxySession` (HTTP conn + byte cache cursor) | `data.{ext}` |
-| `WriteHandle` | `WriteBuffer` (bytearray + complete flag) | `query.json` |
-
-`open` returns the `fh`; `read`/`write`/`flush`/`release` look up by `fh`. This
-follows the default `raw_fi=False` pattern from the mfusepy file-handles guide.
-
-For `data.{ext}`, keeping a per-open `CogProxySession` lets the HTTP client
-reuse a connection across the many range reads GDAL issues for one file open,
-and ties the kernel's `keep_cache` lifetime to the open handle.
-
----
-
-## 7. COG / data-asset proxy (key performance story)
-
-### The simplifying insight
-
-The virtual `data.{ext}` is a **byte-exact proxy of the remote file**. FUSE
-`read(offset, size)` maps 1:1 to an HTTP `Range: bytes=offset-(offset+size-1)`.
-GDAL/rasterio opening the virtual path issue their own reads (TIFF header, IFDs,
-tile bytes); we proxy each as a range request. **We do not parse TIFF
-structure.** This is correct because a COG is just a regular file on the remote
-side; the "cloud-optimized" property is what makes range reads efficient, not a
-property the proxy must understand.
-
-Falsifiability: if a remote store rejects range requests, or the asset is a
-non-COG GeoTIFF, range reads still work but become inefficient (many small
-requests, or no overviews). The spec already mandates the fallback: standard
-GeoTIFF → full download on first read, warn via `data.{ext}.warning`.
-
-### `CogProxy` design (`cog.py`)
-
-```
-CogProxy(asset_url, fetcher, pixel_cache)
-  content_length() -> int          # HEAD once, cached; or asset.size if known
-  read_range(offset, size) -> bytes
-```
-
-- `content_length()`: prefer asset metadata `size` field; else one `HEAD`
-  request, cached in the JSON cache keyed by URL. This is what `getattr` uses
-  for `st_size` so we avoid a HEAD per `stat`.
-- `read_range`: check `PixelCache` (LRU byte ranges); on miss, issue
-  `Range:` GET via `fetcher`; store in cache; return bytes. Coalesce tiny
-  adjacent reads into a larger block fetch (e.g. min 64 KiB) to amortize RTT,
-  capped so we don't fetch the whole file.
-
-### Asset-type dispatch (`materialize.py`)
-
-| Asset `type` | `data.{ext}` behavior |
-|---|---|
-| `image/tiff; ...profile=cloud-optimized` | `CogProxy` range proxy (no warning) |
-| `image/tiff` (non-COG) | full-fetch buffer on first read + `data.tiff.warning` sibling |
-| `image/jpeg`, `image/png`, `application/json`, `application/xml`, `application/geo+json` | full fetch (small); serve from buffer |
-| `application/x-netcdf`, `application/zarr` | range proxy if backend supports ranges; else full-fetch + warning |
-| unknown / `octet-stream` | `data.bin` + full-fetch + warning |
-
-`size.txt` and `type.txt` siblings are generated from asset metadata without
-touching the data file.
-
-### Why not parse TIFF for tile-aware caching?
-
-YAGNI. The byte-range proxy + LRU already makes repeated overlapping window
-reads cheap (kernel page cache + pixel cache). Tile-aware prefetch is a future
-enhancement for a dedicated "COG FS" (the spec §12 explicitly leaves this open).
-Profiling must prove the simple proxy inadequate before adding TIFF parsing.
-
----
-
-## 8. Search lifecycle (`search.py`) [ADVANCED FEATURE]
-
-> Search is an advanced feature. The primary use case is direct catalog
-> navigation (catalog → collection → item by ID → assets), which requires
-> no search state, no `query.json`, no symlinks, no controlled mutations.
-> This section describes the search lifecycle, which is fully functional but
-> is not on the critical path for a first mount.
-
-### `SearchRegistry`
-
-In-memory, thread-safe, keyed by `Location(scope, query_name)`. Entry:
-
-```python
-@dataclass
-class SearchState:
-    query: dict | None          # parsed query.json
-    raw_bytes: bytes | None     # last written query.json content
-    result: SearchResult | None # matched, returned, items[], featurecollection
-    error: str | None           # last validation/search error
-    committed_at: float
-```
-
-### Lifecycle (matches spec §5)
-
-| FUSE action | Effect |
-|---|---|
-| `mkdir search/{q}` | Create empty `SearchState(query=None)`. |
-| `create`/`open`+`write` `query.json` | Buffer bytes in `WriteHandle`. |
-| `flush`/`release` of `query.json` | `commit`: parse JSON, validate against `search_schema.json`, execute search via backend(s), store `SearchResult`. On validation error: keep `error`, do not execute; reads of `query.json` return the written bytes; reads of `count.txt`/`results.geojson` return an error file or `ENOENT`. |
-| Re-write `query.json` | Re-commit: replace `result`. |
-| `unlink query.json` | Clear `result` (keep the dir). |
-| `rmdir search/{q}` | Remove the entry. |
-| `read count.txt` | `result.context.matched` (or `returned` if `matched` unknown). |
-| `read results.geojson` | Serialized `FeatureCollection` (capped at `search_limit`). |
-| `read context.json` | `{matched, returned, limit}`. |
-| `readdir items/` | `result.items` → symlink names (§9). |
-
-### Scope fan-out
-
-- `Collection(cat,coll)`: single backend search.
-- `Catalog(cat)`: search across all collections in that catalog (STAC API
-  supports cross-collection `/search`; static = filter all collections).
-- `Global`: fan out to every configured catalog; merge results with
-  `{catalog}__{item_id}` naming. Concurrent fan-out via a thread pool
-  (libfuse callback must block, so use a bounded pool inside the callback).
-
-### Validation
-
-JSON Schema for the STAC search body is fetched/cached from
-`/{cat}/.catalog/search_schema.json` for API catalogs; a bundled fallback schema
-for static catalogs. Invalid query → `error` field, no search executed, a
-`query.json.error` sibling file (or `EINVAL` on commit — see Q4).
-
----
-
-## 9. Symlink semantics & canonical by-ID item access
-
-### The problem
-
-The spec lays search symlinks as `items/{item} -> ../../../items/page_X/{item}`.
-But pages are lazy and the item may live on page 47, which hasn't been fetched.
-The spec also says items unreachable by page traversal → `ENOENT`. That makes
-search results fragile: the best match might be unresolvable.
-
-### Decision: canonical by-ID item path (Q1 resolved)
-
-Introduce a **canonical by-id item path**:
-
-```
-/{cat}/collections/{coll}/items/{item_id}/        ← direct access, primary
-/{cat}/collections/{coll}/items/page_{N}/{item}/  ← browse-only convenience
-```
-
-Resolving the by-ID path issues `GET /collections/{coll}/items/{item_id}` (API)
-or a catalog lookup (static — may be ENOENT if the item hasn't been encountered
-by page traversal). Search symlinks point to this canonical path:
-
-```
-search/{q}/items/{item}  ->  ../../items/{item}
-```
-
-`page_N/{item}` remains as a browse-only view. The same `Item` node is returned
-whether reached via `page_N/{item}` or `items/{item}`. Benefits:
-
-- Every search result is resolvable regardless of which page it lives on.
-- Stable canonical URL for each item, matching STAC API's native
-  `GET /collections/{coll}/items/{id}` addressing.
-- The `items/` directory at the collection level is just a list of pages
-  (for browsing) plus the implicit by-ID access path.
-
-`readlink` returns the relative target; `getattr` returns `S_IFLNK`.
-
----
-
-## 10. Backend abstraction (`backends/`)
-
-```python
-class CatalogBackend(Protocol):
-    name: str
-    kind: Literal["stac_api", "static_stac"]
-    async def catalog() -> dict
-    async def collections() -> list[dict]            # summaries, paginated
-    async def collection(cid) -> dict
-    async def search(params: SearchParams) -> SearchResult
-    async def item(cid, iid) -> dict | None
-    async def items_page(cid, page, page_size) -> ItemPage
-    async def conforms_to() -> list[str]             # API only
-```
-
-Two implementations share a `Fetcher` (§11):
-
-- `StacApiBackend`: uses `/collections`, `/collections/{id}/items`,
-  `/search`, `/collections/{id}/items/{id}`. Handles STAC API pagination via
-  `next` links / `context` extension. Detects conformance classes from landing
-  page (`conforms_to.txt`).
-- `StaticStacBackend`: walks child links from root `catalog.json`; resolves
-  `Collections`-typed children into collections; items via collection child
-  links; search = client-side filter over traversed items (with the spec's
-  `client_side_warning.txt`). No `/search`.
-
-> **Async note:** FUSE callbacks are synchronous (libfuse threads). Two options:
-> (a) synchronous `httpx2.Client` with a connection pool — simplest, correct;
-> (b) async `httpx2.AsyncClient` + `anyio` bridge. **Decision: start
-> synchronous (a)**; revisit if concurrency profiling shows head-of-line
-> blocking. The guidelines prefer simplicity until profiling proves otherwise.
-
----
-
-## 11. Fetcher + auth (`fetch.py`, `auth.py`)
-
-`Fetcher` resolves a URL to bytes / range, dispatching by scheme:
-
-| Scheme | Backend |
-|---|---|
-| `file://` / bare path | `pathlib` |
-| `http://`, `https://` | `httpx2.Client` (shared pool) with auth headers/params injected |
-| `s3://` | `httpx2` + stdlib SigV4 presigner (no boto3). `AWSSigner(region, key, secret)` generates pre-signed HTTPS URLs from s3:// paths using hmac+hashlib. Then issue `Range:` GET via `httpx2` to the signed URL. Auth type `aws_credentials` provides the signing key pair + region. |
-| `https://...blob.core.windows.net` | Azure range GETs with SAS token |
-
-`Auth` providers (per config §12) produce either (header dict, query params, or
-signed URL) for a given request. Types: `none`, `bearer`, `header`,
-`query_param`, `aws_credentials`, `azure_sas`, `azure_connection_string`.
-Bearer tokens support `auth_refresh_command` for expiry.
-
-All credential reads support `${ENV_VAR}` substitution at config load time.
-
----
-
-## 12. Configuration (`config.py`)
-
-- Auto-detect YAML/JSON by extension; parse into a typed `Config` dataclass.
-- `${ENV_VAR}` substitution.
-- `CatalogConfig(name, description, kind, url, auth)`.
-- `MountOptions(timeout_seconds, max_retries, user_agent, page_size,
-  search_limit, follow_next_automatically, read_only, json_cache_ttl_seconds,
-  pixel_cache_bytes, http_cache_dir, auth_refresh_command)`.
-- Resolved config exposed at `.stac/config.json` **with secrets stripped**
-  (auth values replaced by `"<redacted>"`).
-- `catalogs.json` lists catalogs + a lazily-updated connection status.
-
-Config validation is fail-fast at mount: unknown auth type, missing env var,
-unreachable URL (optional probe) → raise immediately.
-
----
-
-## 13. Caching (`cache.py`)
-
-| Cache | Type | Key | Value | TTL / size |
-|---|---|---|---|---|
-| `JsonCache` | TTL dict (thread-safe) | `(catalog, object_kind, id)` | parsed STAC JSON | `json_cache_ttl_seconds` (300) |
-| `PixelCache` | LRU byte ranges | `(url, (offset, length))` | `bytes` | `pixel_cache_bytes` (128 MiB) |
-| `ContentLengthCache` | TTL dict | `url` | `int` | long TTL (size is stable) |
-| `HttpCache` (optional) | on-disk | URL | raw response | HTTP caching rules + `http_cache_dir` max |
-| Kernel page cache | free | — | — | — |
-
-Caches are **per-`StacFS` instance**, injected (no globals per AGENTS.md).
-Thread safety: `JsonCache`/`ContentLengthCache` use a `threading.Lock` +
-double-checked get; `PixelCache` uses an LRU with a lock.
-
----
-
-## 14. Concurrency
-
-- libfuse is multithreaded by default. All shared state (caches, search
-  registry, handle registry, backend HTTP clients) must be thread-safe.
-- `nothreads=True` during development and unit tests for reproducibility.
-- Backends use a shared `httpx2.Client` with a connection pool (thread-safe).
-- Search fan-out uses `concurrent.futures.ThreadPoolExecutor` (bounded).
-- No module-level mutables; everything injected into `StacFS`.
-
----
-
-## 15. Error mapping (`errors.py`)
-
-Mirror tboardfs's helper:
-
-```python
-from mfusepy import FuseOSError
-def fuse_error(errno: int) -> Exception: return FuseOSError(errno)
-```
+## 12. Errors
 
 | Situation | errno |
-|---|---|
-| Unknown path / missing object | `ENOENT` |
+| -- | -- |
+| Path outside the grammar, unknown object, malformed path query | `ENOENT` |
 | `readdir` on a file | `ENOTDIR` |
 | `read` on a directory | `EISDIR` |
-| Any mutation outside `search/` | `EROFS` |
-| Invalid query.json (on commit) | `EINVAL` (or error file — Q4) |
-| Backend HTTP 401/403 | `EACCES` |
-| Backend HTTP 404 | `ENOENT` |
-| Backend HTTP 5xx / timeout (after retries) | `EIO` |
-| Range request unsupported + huge file | `EIO` (with logged warning) |
-| Non-empty search dir `rmdir` | `ENOTEMPTY` |
+| Mutation outside the named-query surface | `EROFS` |
+| Invalid JSON in `query.json` at `flush` | `EINVAL` |
+| Backend 401/403, or URL refused by policy | `EACCES` |
+| Backend 404 | `ENOENT` |
+| Backend 5xx or timeout after retries; result set in `error` state; size unknowable | `EIO` |
+| Unexpected exception | `EIO` (D15) |
 
-Unhandled exceptions → mfusepy logs + returns `EINVAL` (keeps mount alive).
+A wrapper at the callback boundary converts domain errors to `FuseOSError` and logs unexpected exceptions with their traceback.
+Without it, mfusepy returns `EINVAL` for any uncaught exception (`mfusepy._wrapper`), which hides backend failures.
+
+An errno carries no reason.
+Result sets report reasons in `status.json` (D11).
+`/.stac/errors.log` (D12) keeps the last 100 errors with time, path, URL (redacted), HTTP status, and message.
 
 ---
 
-## 16. Module layout
+## 13. Caching
 
-One responsibility per file (AGENTS.md). `stac_fs/` package:
+| Cache | Key | Value | Bound |
+| -- | -- | -- | -- |
+| Object cache | `(catalog, kind, id)` | Parsed STAC object | TTL per kind: items `item_ttl_seconds` (3600), collections and catalog `meta_ttl_seconds` (300) |
+| Result-set cache | `(scope, query key)` | `ResultSet` | `result_ttl_seconds` (300), count-bounded LRU |
+| Block cache | `(url, block index)` | 64 KiB block | `block_cache_bytes` (128 MiB) LRU |
+| Size cache | `url` | Content length and range support | Long TTL |
+| Spool | `url` | Full object on disk | `spool_bytes` total, LRU, under `cache_dir` |
+| Kernel page cache | — | File contents | §11 |
 
-```
-stac_fs/
-├── __init__.py
-├── cli.py              # click entry, loguru, mount boundary (MountedStacFS)
-├── errors.py           # fuse_error helper
-├── paths.py            # PathResolver, Location sum type, _Paths helpers
-├── nodes.py            # Node/DirNode/FileNode/SymlinkNode, NodeProvider
-├── filesystem.py       # StacFS domain class (callbacks) — NO mfusepy import
-├── materialize.py      # bytes materialization per file kind
-├── model.py            # dataclasses: Catalog, Collection, Item, Asset,
-│                       #   SearchQuery, SearchParams, SearchResult, ItemPage
-├── config.py           # Config, CatalogConfig, MountOptions, env subst.
-├── auth.py             # Auth providers
-├── fetch.py            # Fetcher (file/http/s3/azure range fetch)
-├── cache.py            # JsonCache, PixelCache, ContentLengthCache
-├── cog.py              # CogProxy (byte-range proxy)
-├── search.py           # SearchRegistry, query validation, execution
-├── backends/
-│   ├── __init__.py     # CatalogBackend Protocol
-│   ├── stac_api.py     # StacApiBackend
-│   └── static_stac.py  # StaticStacBackend
-├── browse.py           # browse tile generation (PHASE 3 / deferred)
-└── constants.py        # fixed dirs, defaults, mime→ext map
-tests/
-├── test_paths.py
-├── test_nodes.py
-├── test_materialize.py
-├── test_config.py
-├── test_auth.py
-├── test_cache.py
-├── test_cog.py
-├── test_search.py
-├── test_backends_api.py        # mock STAC API
-├── test_backends_static.py     # local fixture catalog
-├── test_filesystem.py          # StacFS without mount
-├── test_mount.py               # slow: real FUSE mount + ls/cat
-└── integration/
-    ├── test_earth_search.py    # real public catalog, single-worker
-    └── fixtures/               # tiny static STAC catalog
+Each cache provides single-flight loading: concurrent misses for one key cause one fetch.
+Caches are created by the CLI and injected into `StacFS`.
+A persistent cache across mounts is deferred (§16).
+
+---
+
+## 14. Backends (D17)
+
+```python
+class Backend(Protocol):
+    def root(self) -> dict[str, Any]: ...
+    def capabilities(self) -> Capabilities: ...
+    def collections(self) -> Iterator[dict[str, Any]]: ...
+    def collection(self, cid: str) -> dict[str, Any] | None: ...
+    def item(self, cid: str, iid: str) -> dict[str, Any] | None: ...
+    def search(self, query: Query, cursor: Cursor | None) -> Page: ...
 ```
 
----
+`Page` holds the items, the next cursor (or `None`), and the count with its kind.
+`Capabilities` lists: item search, CQL2 filter, `query` extension, sort, fields, collection items endpoint, queryables.
 
-## 17. Testing strategy
+**STAC API backend:**
+reads conformance classes from the landing page, follows `next` links including method, body, and merge flags, and uses `POST /search` when item search is supported, else `GET /collections/{coll}/items`.
 
-| Layer | How | Workers |
-|---|---|---|
-| Pure logic (paths, nodes, materialize, config, auth, cache) | unit tests, no network | `pytest -n 8` |
-| Backends | mock STAC API (`httpx2` mock or local fixture server) + local static fixture | `pytest -n 8` |
-| `StacFS` callbacks | call `getattr`/`readdir`/`read`/`mkdir`/`write`/`unlink` directly (tboardfs pattern) | `pytest -n 8` |
-| COG proxy | `httpx2` mock range server; assert byte-exact slicing + cache hits | `pytest -n 8` |
-| FUSE mount | real mount via `FUSE(..., nothreads=True)` in a subprocess; `os.listdir`, `open().read()`, `os.readlink`; unmount | single worker, slow marker |
-| Real catalogs | Earth Search / Planetary Computer; marked `@pytest.mark.integration` | single worker (`-p no:xdist` or `-n0`) |
+**Static backend:**
+walks links lazily.
+Collections are found breadth-first over child links at any depth, bounded by `static_scan_limit`.
+Items of a collection come from its item links and the item links of its descendant catalogs.
+Search uses the local evaluator (§5.4).
 
-Coverage target >90%. Real-catalog tests use small queries (`limit=3`) and tiny
-pixel windows to keep them fast and cheap.
+Backends are synchronous and share one `Fetcher`.
+Asynchronous backends are deferred until profiling shows blocking.
 
----
-
-## 18. Incremental TDD build plan
-
-Abstract plan, hardest-first; then reshuffled into dependency-valid increments.
-Each increment: **Test → Implementation sketch → Verification**.
-The build is organized into **three phases** reflecting the priority order:
-
-| Phase | Focus | Priority |
-|---|---|---|
-| **Phase 1** | Core direct mapping (path → collection → item → assets → pixel reads) | Ship first |
-| **Phase 2** | Mount infrastructure + transport (CLI, FUSE wiring, s3/azure auth) | Ship next |
-| **Phase 3** | Advanced features (search, symlinks, mutations, browse tiles) | Later |
-
-Search (H3) is explicitly deferred to Phase 3 despite being a hard problem —
-the filesystem is fully functional for its primary use case without it. This
-matches the user confirmation that search is an advanced feature.
-
-### Hardest-first abstract order
-
-1. **H1** Path namespace router — pure, no I/O; the spine everything hangs on.
-2. **H2** COG byte-range proxy — the performance story; isolable behind a mock
-   HTTP range server.
-3. **H4** Backend abstraction (API + static) — depends on fetcher/auth.
-4. **H5** Concurrency-safe caches — cross-cutting; layered under H2/H4.
-5. **H3** Search lifecycle + symlink semantics — deferred to Phase 3.
-
-### Phase 1: Core direct mapping (ship first)
-
-These increments build the hot path: given a catalog URL and an item ID, an
-agent can browse collections, reach the item, and read pixel data. Everything
-is testable without a FUSE mount (tboardfs pattern).
-
-| # | Increment | Test | Impl sketch | Verify |
-|---|---|---|---|---|
-| P1.1 | `paths.py`: `PathResolver` + `Location` | grammar table cases → expected `Location`/`ENOENT` | frozen dataclasses; pure parse | all grammar rows pass |
-| P1.2 | `model.py` + `constants.py` | dataclass round-trips; mime→ext map | dataclasses; fixed dir set | types check |
-| P1.3 | `config.py` + `auth.py` | YAML/JSON parse, `${VAR}` subst, secret strip | pydantic-free dataclasses; env subst | resolved config matches |
-| P1.4 | `fetch.py` (http/file only) | mock range GET returns bytes; file:// reads | `httpx2.Client` wrapper | range + full fetch |
-| P1.5 | `cache.py`: `JsonCache`, `PixelCache`, `ContentLengthCache` | TTL expiry, LRU eviction, thread safety | lock + dict / `OrderedDict` | concurrent r/w ok |
-| P1.6 | `cog.py`: `CogProxy` | mock range server; byte slicing; cache hit; coalesced fetch | `content_length` HEAD-cached; `read_range` | byte-exact vs full fetch |
-| P1.7 | `backends/stac_api.py` | mock API (collections, items, item-by-id) | `httpx2` calls + pagination | matches fixture |
-| P1.8 | `backends/static_stac.py` | local fixture catalog traversal | link-walk | collections/items resolve |
-| P1.9 | `materialize.py` | per-file-kind byte output (json, geojson, txt) | pure functions over `model` | stable serialized form |
-| P1.10 | `nodes.py`: `NodeProvider` | given `Location` + mock backends → correct node/children | dispatch table | children lists match |
-| P1.11 | `filesystem.py`: `StacFS` getattr/readdir/read | direct calls (no mount) against mock backends | resolve→node→dispatch | `ls`/`cat` semantics |
-| P1.12 | `filesystem.py`: large dirs | `readdir_with_offset` resume across buffer boundary | offset-indexed slicing | 1000-entry dir lists fully |
-| P1.13 | `filesystem.py`: handles + COG read path | open data.tiff → ranged reads → release; by-id item resolution | `HandleRegistry` + `CogHandle`; `item(cid,iid)` | rasterio window read (mock) |
-
-**Phase 1 done when:** all P1 tests pass; direct mapping works end-to-end
-(catalog config → `getattr`/`readdir`/`read` on collections, items, assets,
-and COG proxy) without a live mount.
-
-### Phase 2: Mount infrastructure + transport
-
-| # | Increment | Test | Impl sketch | Verify |
-|---|---|---|---|---|
-| P2.1 | `cli.py` + mount boundary | `MountedStacFS` mounts; `ls /`, `cat .stac/config.json` | click + loguru + `FUSE(...)` | smoke test green |
-| P2.2 | `fetch.py`: s3/azure + auth providers | signed range GETs via `AWSSigner` (mock creds); Azure SAS | SigV4 presigner (stdlib hmac+hashlib); `httpx2` Range: requests | range reads authed |
-
-**Phase 2 done when:** a FUSE mount of a real catalog (Earth Search or a local
-static fixture) is browsable — `ls` shows collections, `cat item.json` returns
-data, `cat data.tiff` returns bytes.
-
-### Phase 3: Advanced features (search, symlinks, browse)
-
-| # | Increment | Test | Impl sketch | Verify |
-|---|---|---|---|---|
-| P3.1 | `search.py`: `SearchRegistry` | mkdir→write query.json→commit→results; rewrite; unlink | in-memory state machine | lifecycle table passes |
-| P3.2 | `filesystem.py`: controlled mutations | mkdir/rmdir under search, write query.json, unlink | `SearchRegistry` wired into callbacks | spec §5 lifecycle |
-| P3.3 | `filesystem.py`: readlink + search symlinks | symlink target; `readlink` returns canonical by-ID path | `readlink` callback; `SearchSymlink → Item` | search item resolves via symlink |
-| P3.4 | `browse.py` | placeholder tiles / single-thumbnail | spatial index stub → see §19 | — |
-
-**Phase 3 done when:** full spec §5 search lifecycle works; cross-catalog
-search fan-out; browse tiles return valid PNG (or clear placeholder).
-
-### Final review (end of Phase 3)
-
-Integration test for the full agent discovery sequence (spec Appendix),
-cross-catalog search fan-out, concurrency stress (multithreaded mount +
-repeated reads), and a blind-spot pass on edge cases (empty collections,
-items with no assets, missing `size`, 5xx backends, token refresh
-mid-mount).
+Reuse question (OPEN): pystac-client and rustac implement much of this client logic.
+A registry and fit check is pending (§21).
 
 ---
 
-## 19. Deferred / explicitly out of scope for v1
+## 15. Concurrency
 
-| Feature | Reason | Placeholder |
-|---|---|---|
-| **Browse tile mosaic** (`browse/{z}/{x}/{y}.png`) | Spatial index + image compositing is a sub-project; not on the critical agent path. | `browse.py` returns a single thumbnail or `ENOENT`; full impl in Phase 3 (P3.4). |
-| **Saved queries across remounts** | Spec §10.4 marks this future. | In-memory only for v1. |
-| **Tile-aware COG prefetch** | YAGNI until profiling. | Byte-range proxy + LRU. |
-| **Async backends** | Simplicity; revisit on profiling. | Synchronous `httpx2`. |
-| **STAC ingestion / writes** | Spec §11: by design read-only. | — |
-| **Full search lifecycle** | Advanced feature — primary use case is direct mapping. | In Phase 3 (P3.1–P3.3). Basic `items/` browsing without search works in Phase 1. |
+- libfuse calls callbacks from several threads.
+  Every shared structure (caches, registries, handle table, clients) is thread-safe.
+- Single-flight loading (§13) prevents duplicate fetches.
+- Global queries use a bounded `ThreadPoolExecutor`.
+- The transport limits connections per host.
+- `nothreads=True` is a debugging option only.
 
 ---
 
-## 20. Open questions (need confirmation before implementation)
+## 16. Deferred and removed
 
-### Resolved decisions
-
-| # | Question | Decision | Where documented |
-|---|---|---|---|
-| Q1 | Canonical by-ID item path vs. page-only? | **Canonical by-ID** (`items/{item}`). Search symlinks target it. Page paths (`page_N/{item}`) are browse-only convenience. | §9 |
-| Q6 | `s3://` access: boto3 vs httpx2? | **httpx2 + stdlib SigV4 presigner** (hmac+hashlib). No boto3. `AWSSigner` generates pre-signed HTTPS URLs; range reads go through `httpx2`. | §11 |
-
-### Resolved (all remaining questions answered)
-
-| # | Question | Decision | Where documented |
-|---|---|---|---|
-| O1 | `data.{ext}` extension derivation? | **From `href` if possible, fallback to MIME type.** Extracts the suffix from the asset URL (e.g., `.tiff` from `.../B04.tiff`). If that fails, derive from the MIME `type` field using a hard-coded map. | §7 (reference: `materialize.py`) |
-| O2 | `rmdir search/{q}` with results? | **Auto-clear.** The search dir is removed, results discarded. Simpler semantics; `rmdir` succeeds even with children. | §8 (reference: `search.py`) |
-| O3 | Invalid `query.json` on commit? | **Return `EINVAL` from `flush`.** The agent gets the error immediately. No need for a sibling error file; the agent can inspect the written `query.json` to debug. | §4 callback table, §8 |
-| O4 | `st_size` for `data.{ext}` when size unknown? | **HEAD-cached `ContentLengthCache`.** Do a HEAD on first access, cache the result (long TTL). Never return 0 for a real file — breaks tools like `gdalinfo`. The `size.txt` sibling can also provide the hint. | §7 (`CogProxy`) |
-| O5 | Null-path mode? | **Enable `flag_nullpath_ok = True`.** Skip path re-resolution on `read`/`release`/`getattr` after `open`. The `HandleRegistry` maps `fh` → object identity, so path lookup is redundant. Perf win for repeated reads on the same open file (the GDAL/rasterio pattern). | §4 class attributes |
+| Item | State | Reason |
+| -- | -- | -- |
+| Browse tiles `browse/{z}/{x}/{y}.png` | Removed (D16) | Needs an index of all items, which contradicts the lazy model. A server-side mosaic service can replace it. |
+| Derived pixel products (previews, windows, statistics) | Deferred | Needs pixel decoding in the daemon. VRTs (§8.5) cover band stacking. |
+| Pre-signed URLs or direct access | Not planned (D2) | Agent must not receive credentials. |
+| Named queries persisted across mounts | Deferred | In memory for now. |
+| Persistent object cache | Deferred | Calibrate in-memory caches first. |
+| stac-geoparquet backend | Deferred | Would make static search practical at scale. |
+| Native link-graph view (`children/`, `parent`) | Deferred | Collections and items cover the primary use. |
+| Facets from the aggregation extension | Deferred | Path queries cover selection. |
+| Planetary Computer SAS signing | Deferred | Needs its own auth provider (per-collection token endpoint). |
+| Async backends | Deferred | §14. |
 
 ---
 
-## 21. Design rationale summary (why this shape)
+## 17. Relation to the existing code
 
-- **No eager tree** → handles 20M-item catalogs; the router is O(path depth).
-- **Byte-range COG proxy (no TIFF parsing)** → correct, simple, cacheable; the
-  hard part becomes an HTTP range problem, not a codec problem.
-- **Mount-boundary separation** → `StacFS` testable without a kernel mount
-  (tboardfs pattern).
-- **Controlled mutations only under `search/`** → read-only guarantee
-  everywhere else; mirrors tboardfs's cache-control-via-unlink pattern.
-- **Canonical by-ID items** → search results always resolvable; matches STAC
-  API's native item addressing (confirmed Q1).
-- **SigV4 over boto3** → s3:// access via httpx2 + stdlib hmac+hashlib presigner;
-  no heavy dependency for a transport feature (confirmed Q6).
-- **Direct mapping first, search later** → Phase 1 is fully functional for
-  catalog → collection → item → asset → pixel reads; search is Phase 3.
-- **`readdir_with_offset`** for item/search dirs → correct large-directory
-  behavior per mfusepy docs.
-- **Injected, thread-safe caches, no globals** → AGENTS.md compliance; safe
-  under multithreaded libfuse.
-- **Synchronous httpx2 first** → KISS; async only if profiling demands.
+The code in `stac_fs/` was written against the previous design.
+It has not been reviewed against this revision.
+Expected impact, to be confirmed by a code audit:
+
+| Module | Expected change |
+| -- | -- |
+| `paths.py`, `nodes.py` | Rewrite: new grammar (no `page_N`), query paths, named queries, computed symlinks. |
+| `materialize.py` | Replaced by `project.py` (generic projection, href redaction). |
+| `cog.py` | Becomes `assets.py`: add `spool` strategy, size order, single-flight. |
+| `config.py`, `auth.py` | New `credentials` list mapped to fsspec `storage_options`; remove per-catalog `auth`, `read_only`, `follow_next_automatically`, `page_size`, and the custom SigV4 and SAS signing. |
+| `fetch.py` | Thin relay to fsspec (D14); add `policy.py` enforcement. |
+| `backends/` | New `Backend` protocol with cursor-based `search`. |
+| `cli.py` | `ro=False`, `use_ino=True`, kernel cache options. |
+| New | `names.py`, `query.py`, `resultset.py`, `search.py`, `project.py`, `vrt.py`, `policy.py`. |
+
+---
+
+## 18. Changes to `stac_fs.md`
+
+`stac_fs.md` remains the statement of motivation.
+These parts are superseded:
+
+| `stac_fs.md` | Replaced by |
+| -- | -- |
+| §3 layout: `.catalog/`, `page_N/`, `.pagination/`, `browse/`, hand-picked files | §3, §7 |
+| §3 and §7 symlink targets `../../../items/page_X/…`, `../../collections/…`, `../../{catalog}/…` (two of the three are wrong by one level) | §4.3 computed targets |
+| §3 and §10.1 `{catalog}__{item_id}` naming | §4.3 hierarchical `items/{cat}/{coll}/{id}` |
+| §4 per-catalog `auth`; `read_only`; `follow_next_automatically` | §9.2 credentials list; options removed |
+| §5 "search is the core operation" | §1: direct mapping is primary |
+| §5 lifecycle and §7 `write`/`unlink` rules | §6.3 |
+| §5 "items not reachable by page traversal return `ENOENT`" | §4.3 by-ID resolution |
+| §6 `.warning` sibling files; full download into memory | §8.2 `access` file; disk spool |
+| §8 "kernel page cache makes repeat reads free" | §11 (holds only with `auto_cache` and stable `st_mtime`) |
+| §10.2 `:` → `__` mapping ("colons are not valid in filenames") | §4.2 (colons are valid on Linux) |
+| §10.3 browse tiles | §16 |
+| `.help` files in every directory | `/.stac/help.md` |
+
+---
+
+## 19. Testing
+
+| Layer | Method | Workers |
+| -- | -- | -- |
+| Names | Round-trip `decode(encode(x)) == x` over generated strings; reserved-name and long-name cases | parallel |
+| Paths | Grammar table: path → `Location` or `ENOENT` | parallel |
+| Queries | Path form and `query.json` form canonicalize to the same key; segment order invariance; value typing | parallel |
+| Result sets | Mock backend with cursor pages: lazy execution, limit, count kinds, TTL, partial state, merge order | parallel |
+| Symlinks | For every scope and query depth: `posixpath.normpath(join(dirname(link), target))` equals the canonical path | parallel |
+| Projection | Fixture objects → expected entries; reserved-name collisions; redaction | parallel |
+| Assets | Mock range server: byte-exact reads, 200-instead-of-206 → spool, size order, single-flight | parallel |
+| VRT | Generated VRT opens in GDAL; pixel equality against direct reads of a local fixture COG | parallel |
+| Policy and credentials | Catalog href to `file:///etc/passwd` from an HTTP catalog → refused; `169.254.169.254` → refused; credential absent on other origins and on cross-origin redirects; redaction in `config.json`, hrefs, logs | parallel |
+| `StacFS` callbacks | Direct calls without a mount | parallel |
+| Mount | Real mount: `ls`, `cat`, `readlink`, `echo … > query.json` twice, Python write, rename refused, `find -L` over a result set | single worker |
+| Real catalogs | Earth Search and a static fixture, `limit=3`, small windows; marked `integration` | single worker |
+| Measurement | Window read through the mount compared with GDAL direct access on a public COG, repeated runs; calibrates block size and timeouts | single worker |
+
+The VRT tests use GDAL through rasterio.
+Generated-input tests use `hypothesis`.
+Both are approved (D18); each needs a registry check before it is added.
+
+---
+
+## 20. Build plan
+
+Each increment lists its test, implementation sketch, and completion check.
+
+### Phase 1 — Foundation
+
+| # | Increment | Test | Sketch | Done when |
+| -- | -- | -- | -- | -- |
+| P1.1 | `names.py` | Round-trip, reserved, long names | Percent-encoding plus hash suffix | All cases pass |
+| P1.2 | `paths.py` | Grammar table | Pure parser to `Location` | Every row passes; no I/O |
+| P1.3 | `config.py` | Credentials list, env substitution, redaction, catalog-name check | Dataclasses | Redacted output contains no secret |
+| P1.4 | `policy.py` | Policy cases (§19) | Scheme, host, and prefix matching | All policy cases pass |
+| P1.5 | `fetch.py` | Ranged and full reads; policy applied on every call; no credential on other origins | Relay to fsspec (§9.4) | Policy tests pass through `fetch.py`; §9.4 checks 1–3 recorded |
+| P1.6 | `cache.py` | TTL, LRU, single-flight under threads | Locks and per-key futures | Concurrent misses cause one load |
+
+### Phase 2 — Direct mapping
+
+| # | Increment | Test | Sketch | Done when |
+| -- | -- | -- | -- | -- |
+| P2.1 | `backends/` | Mock API and static fixture: root, collections, item by ID, first page | `Backend` protocol | Both backends pass the same contract tests |
+| P2.2 | `project.py` | Projection fixtures | Generic rule (§7) | Expected entries; hrefs redacted |
+| P2.3 | `assets.py` | Range, spool, size | §8 | Byte-exact against fixture |
+| P2.4 | `nodes.py` | `Location` → node with mock backends | Dispatch table | Children and bytes match fixtures |
+| P2.5 | `filesystem.py` read callbacks | Direct calls | resolve → node → dispatch | `ls`/`cat` semantics without mount |
+| P2.6 | `cli.py` mount | Real mount; check that kernel options reach libfuse | `ro=False`, `use_ino=True`, options | Earth Search: `ls collections`, `cat properties/eo:cloud_cover`, rasterio window read on `data.tif` |
+
+### Phase 3 — Queries
+
+| # | Increment | Test | Sketch | Done when |
+| -- | -- | -- | -- | -- |
+| P3.1 | `query.py` | Canonicalization, path parsing, item-search parsing | Immutable `Query` | Both forms produce equal keys |
+| P3.2 | `resultset.py` | Mock cursor backend | §5 | All result-set tests pass |
+| P3.3 | Path queries in `paths.py` and `nodes.py` | Query directories at all three scopes | §6.2 | Symlink tests pass; `results.tsv` order matches server order |
+| P3.4 | `search.py` and write callbacks | Mount test with shell and Python writes | §6.3 | Re-write works; invalid JSON reported in `status.json` |
+
+### Phase 4 — VRT, scale, hardening
+
+| # | Increment | Test | Sketch | Done when |
+| -- | -- | -- | -- | -- |
+| P4.1 | `vrt.py` | GDAL opens VRT; pixels equal direct reads | §8.5 | True-color VRT from Earth Search item reads through the mount |
+| P4.2 | Global scope and local evaluator | Merge order, partial state, scan limit | §5.4, §5.5 | Tests pass |
+| P4.3 | Hardening | Concurrency stress on a threaded mount; measurement (§19) | — | No errors under stress; option values recorded with measurements |
+
+---
+
+## 21. Open questions
+
+| # | Question | Needed for | Next check |
+| -- | -- | -- | -- |
+| Q4 | Can the URL policy check the connected address under fsspec, for each protocol? | P1.5 | Prototype (§9.4 check 2) |
+| Q5 | Reuse pystac-client or rustac for backend logic. | P2.1 | Registry check; compare API with the `Backend` protocol |
+| Q7 | Default values (limits, TTLs, timeouts, block size). | P4.3 | Measurement |

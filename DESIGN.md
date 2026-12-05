@@ -1,8 +1,7 @@
 # stacfs — Design
 
 > **Status:** Revised design, 2026-12-05.
-> Not implemented.
-> The code in `stacfs/` predates this revision and does not implement it (§17).
+> Implemented in `stacfs/`; §17 lists the deviations and the verification limits.
 > Where this document and `stacfs.md` disagree, this document is authoritative (§18).
 
 Decision states used in this document:
@@ -87,45 +86,57 @@ Containers and sandboxes without FUSE access cannot use it.
 stacfs is **a filesystem as a function of path**.
 No tree is built eagerly, because catalogs contain millions of items.
 
-1. `paths.py` parses a path into a typed `Location`.
+1. `paths/` parses a path into a typed location.
    Parsing is pure and performs no I/O.
-2. `nodes.py` maps a `Location` to a node that lists children and produces bytes lazily.
-3. `filesystem.py` implements the FUSE callbacks as resolve → node → dispatch.
+2. `nodes/` maps a location to a node that lists children and produces bytes lazily.
+3. `fs/` implements the FUSE callbacks as resolve → node → dispatch.
+
+Each package holds one responsibility; its `__init__.py` docstring names it and the governing sections.
 
 ```mermaid
 graph TD
-    cli[cli.py: mount boundary, mfusepy] --> fs[filesystem.py: callbacks]
-    cli --> providers[providers.py: built-ins, config, --map]
-    fs --> paths[paths.py: path to Location]
-    fs --> nodes[nodes.py: Location to node]
-    paths --> names[names.py: name encoding]
-    paths --> query[query.py: query model]
-    nodes --> project[project.py: JSON projection]
-    nodes --> rs[resultset.py: result sets]
-    nodes --> search[search.py: query registry]
-    nodes --> assets[assets.py: data proxy]
-    nodes --> assetnames[assetnames.py: asset file names]
-    nodes --> vrt[vrt.py: VRT generation]
-    rs --> query
-    rs --> backends[backends/: API and static]
-    search --> query
-    backends --> normalize[normalize.py: absolute hrefs, local hrefs removed]
-    backends --> fetch[fetch.py: transport]
-    assets --> fetch
-    fetch --> policy[policy.py: URL policy and credentials]
-    policy --> auth[auth.py: credential providers]
-    config[config.py] -.injected.-> cli
-    cache[cache.py] -.injected.-> nodes
+    cli[cli/: options, mount assembly, FUSE launch] --> fs[fs/: callbacks, stat, open handles]
+    cli --> providers[providers/: built-ins, --map, names]
+    cli --> config[config/: config file and limits]
+    cli --> disk[disk/: cache directory of the mount]
+    fs --> paths[paths/: path grammar]
+    fs --> nodes[nodes/: location to node]
+    fs --> search[search/: written query directories]
+    paths --> query[query/: filters, canonical keys]
+    nodes --> project[project/: JSON projection]
+    nodes --> results[results/: result sets]
+    nodes --> assets[assets/: data file names, visibility]
+    nodes --> data[data/: block cache, spool, sizes]
+    nodes --> vrt[vrt/: VRT documents]
+    nodes --> products[products/: CDSE product trees]
+    nodes --> zips[zips/: zip products]
+    nodes --> names[names/: reversible names]
+    results --> backends[backends/: STAC API and static]
+    backends --> stac[stac/: normalization]
+    backends --> net[net/: transport, URL and address policy]
+    data --> net
+    zips --> net
+    products --> backends
+    net --> auth[auth/: credentials by URL prefix]
+    cache[cache/: TTL, LRU, single-flight] -.used by.-> results
+    cache -.used by.-> data
 ```
+
+The graph shows the main dependencies only.
+The import graph of the modules has no cycles (checked 2026-12-05).
+Some packages use modules of each other, for example `net/` and `auth/`.
 
 Dependency rules:
 
-- Only `cli.py` imports mfusepy, the copy in `stacfs/_vendor/` (D37).
-  `StacFS` in `filesystem.py` is testable by direct calls without a mount.
-- `fetch.py` enforces `policy.py` on every request.
-  No other module performs network or file I/O for catalog-derived URLs.
-- All state (caches, registries, clients) is injected into `StacFS`.
-  No module-level mutable state.
+- `fs/` imports only `FuseOSError` from mfusepy, the copy in `stacfs/_vendor/` (D37).
+  Only `cli/` imports the `FUSE` class and `fuse_invalidate_path`.
+  `Stacfs` in `fs/stacfs.py` is testable by direct calls without a mount.
+- `net/` sends every request for a catalog-derived URL, through the URL policy and the address guard (§9).
+  `auth/` sends only token requests to fixed endpoints, through the same guarded client.
+  No other package opens a connection or reads a URL.
+- Members of a zip go through `zipfile` and `zlib` over bytes that `net/` returned; no URL reaches `zipfile` or fsspec (§8.7).
+- All state (caches, registries, clients) is created in `cli/build.py` and injected into `Stacfs`.
+  No module has module-level mutable state.
 
 ---
 
@@ -1440,32 +1451,49 @@ The backend logic will be replaced later; that replacement reopens the reuse que
 
 ---
 
-## 17. Relation to the existing code
+## 17. Implementation state
 
-The code in `stacfs/` was written against the previous design.
-It has not been reviewed against this revision.
+The code in `stacfs/` implements this design (rewrite of 2026-12-05).
+The code of the previous design is replaced; an archive of it is kept outside the repository.
+The increments of §20 are done, except where §20 says otherwise.
 
-Interim fixes in the current code (2026-12-05), kept until the rewrite:
+The previous modules map to these packages:
 
-- `backends/stac_api.py` follows `next` links for collection item pages and refuses cross-origin and non-GET links (D20).
-  It still exposes `page_N` directories; page `N` is reached by walking `N` links from page 0.
-- `auth.py` has the `planetary_computer` auth type, and `fetch.py` signs blob URLs with it (D21).
-  It is still bound to a catalog, not to a URL prefix (D7), so `CogProxy` passes the catalog name.
-- `fetch.py` errors no longer contain URL queries.
-
-Expected impact, to be confirmed by a code audit:
-
-| Module | Expected change |
+| Previous module | Package |
 | -- | -- |
-| `paths.py`, `nodes.py` | Rewrite: new grammar (`@page/{nnnn}` and `@next` instead of `page_N`; no `collections/` or `items/`), query segments, views, written filters, computed symlinks. |
-| `materialize.py` | Replaced by `project.py` (generic projection, href redaction). |
-| `cog.py` | Becomes `assets.py`: add `spool` strategy, size order, single-flight. |
-| `config.py`, `auth.py` | New `credentials` list mapped to fsspec `storage_options`; remove per-catalog `auth`, `read_only`, `follow_next_automatically`, `page_size`, and the custom SigV4 and SAS signing. |
-| `fetch.py` | Thin relay to fsspec (D14); add `policy.py` enforcement. |
-| `backends/` | New `Backend` protocol with cursor-based `search`. |
-| `cli.py` | `ro=False`, `use_ino=True`, kernel cache options; `--map` and the provider flags (D23); `--cdse-user`, `--cdse-pass`, and `.env` loading (D30); `--cdse-zip` / `--no-cdse-zip` (D36). |
-| `auth.py` | Add the CDSE login credential (D30) next to the Planetary Computer token credential. New dependency: `python-dotenv`. |
-| New | `names.py`, `query.py`, `resultset.py`, `search.py`, `project.py`, `vrt.py`, `policy.py`, `providers.py`, `normalize.py`, `assetnames.py`. |
+| `paths.py`, `nodes.py` | `paths/`, `nodes/` |
+| `materialize.py` | `project/` |
+| `cog.py` | `data/` |
+| `config.py` | `config/` |
+| `auth.py` | `auth/` |
+| `fetch.py` | `net/` |
+| `backends/` | `backends/`, `stac/` |
+| `cli.py` | `cli/`, `fs/` |
+| New | `names/`, `query/`, `results/`, `search/`, `providers/`, `assets/`, `vrt/`, `products/`, `zips/`, `cache/`, `disk/` |
+
+### 17.1 Deviations from this document
+
+The code differs from the text above in these points (checked 2026-12-05).
+Each one is a candidate for a change of the code or of the text.
+
+| Topic | This document | The code |
+| -- | -- | -- |
+| `st_mtime` (§11, §5) | The time the content was produced: object fetch or result-set execution. | The mount start time for every entry; below a written-form query directory, the later registration or commit stamp (§11). |
+| Local evaluation (§5.4) | A static catalog evaluates every filter locally over a scan of at most `static_scan_limit` items. | A static catalog evaluates only `collections` and `ids`; for another filter, its part of the result fails with the reason in `status.json` (state `error`, or `partial` when other providers answer). |
+| Zip idle time (§8.7) | A zip without a lookup, `open`, or `read` for `zip_idle_seconds` is dropped. | Only `open` and `read` count as use. Idle zips are dropped when a zip is opened, not by a timer. |
+| Zip member attributes (§8.7) | The cache holds the modification time of each member. | The modification time is not kept; members have the `st_mtime` of the mount. |
+| Zip stream failure (§8.7) | After a failure, the stream restarts at the first member that is not complete. | The new stream starts at the latest requested member that is not complete; without one, at the first member that is not complete at or after the position of the failed stream, then from the start of the zip. After `retries + 1` failed streams in a row, the waiting reads fail with `EIO`. |
+| Zip cache lock (§8.7, §15) | — | One lock guards the zip cache of the mount and the state of every zip. Extraction runs outside the lock. |
+| Overlapping zip members (§8.7) | — | A stream takes only members at or after its position, so members whose bytes overlap an earlier member get their own stream. The zip cache limits bound the disk use. |
+| Hidden zip members (§8.7) | The error log names the item. | The log line has the path `{item}/product.zip` and the count of hidden members, never their names. |
+
+### 17.2 Verification limits
+
+- `queryables.json` (§6) is tested against fake servers only.
+- The CDSE `$value` download with the bearer token, and a Nodes listing without a token (D32), have no automated test; the product tree was observed against the live service.
+- The CDSE product tree uses its own fetcher without credentials; its per-host concurrency limit is counted apart from the main fetcher.
+- A data object that answers 404 or 410 stays absent for the size lifetime (`item_ttl_seconds`, default 3600 s).
+- The NBS zip directory was checked against the live service once (2026-12-05): the central directory of an 844 MB product (95 files) loaded in 0.15 s, and the smallest member read byte-exact.
 
 ---
 
@@ -1572,6 +1600,17 @@ The current static backend lists only the root's direct children and does not ca
 ## 20. Build plan
 
 Each increment lists its test, implementation sketch, and completion check.
+The module names in the tables are those of the plan; §2 gives the packages that implement them.
+
+State on 2026-12-05:
+
+| Increments | State |
+| -- | -- |
+| P1.1–P1.6, P2.1–P2.5, P3.1–P3.4 | Done; automated tests pass. |
+| P2.6 | Done. The kernel options are tested; the Planetary Computer check was run by hand. |
+| P4.1 | Done without the GDAL check: GDAL is not installed here, so the tests parse the VRT XML and do not compare pixels. |
+| P4.2 | Partly done. Root and provider scopes merge their parts; a static catalog evaluates only `collections` and `ids` and refuses other filters with a reason. A general local evaluator is not built. |
+| P4.3 | Partly done. Caches, the transport, the result sets, and the zip cache have tests with threads; a stress test of a threaded mount is not built. |
 
 ### Phase 1 — Foundation
 

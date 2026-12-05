@@ -469,6 +469,7 @@ Partial items must not answer canonical item reads.
 
 A root-scope query runs once per enabled provider in a bounded thread pool.
 With `sortby`, the per-provider results are merged by sort key (k-way merge).
+A sort key is read from `properties`, else from the item; numbers come before text (booleans count as text), and items without the key come last; `desc` reverses numbers and text, and a full tie keeps provider-name order.
 Without `sortby`, results are concatenated in provider-name order.
 `limit` applies to the total.
 A provider that fails makes the state `partial`; `status.json` lists the failure per provider.

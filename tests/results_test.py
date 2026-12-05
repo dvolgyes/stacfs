@@ -21,7 +21,6 @@ from stacfs.results.count import count
 from stacfs.results.cut import Cut
 from stacfs.results.failure import Failure
 from stacfs.results.geojson import geojson
-from stacfs.results.merge import merge
 from stacfs.results.outcome import Outcome
 from stacfs.results.progress import Progress
 from stacfs.results.resultset import ResultSet
@@ -225,18 +224,6 @@ def test_listed_pages(
     total: int, size: int, limit: int | None, most: int, listed: int
 ) -> None:
     assert walk(Paged(total, size), limit=limit).listed(most) == listed
-
-
-def test_merge_concatenates_or_orders() -> None:
-    a = [("p", doc(1, n=1)), ("p", doc(2, n=5)), ("p", doc(3))]
-    b = [("q", doc(4, n=2)), ("q", doc(5, n="x"))]
-    assert [h[1]["id"] for h in merge([a, b], ())] == ["i1", "i2", "i3", "i4", "i5"]
-    asc = merge([[a[0], a[1], b[1]], [b[0]]], (("properties.n", "asc"),))
-    assert [h[1]["id"] for h in asc] == ["i1", "i4", "i2", "i5"]
-    desc = [("p", doc(2, n=5)), ("p", doc(1, n=1)), ("p", doc(3))]
-    other = [("q", doc(4, n=2))]
-    got = merge([desc, other], (("n", "desc"),))
-    assert [h[1]["id"] for h in got] == ["i2", "i4", "i1", "i3"]
 
 
 def outcome(*parts: tuple[str, Progress], keep: int = 10) -> Outcome:

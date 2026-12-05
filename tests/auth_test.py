@@ -135,6 +135,8 @@ def test_sas_leaves_other_urls_unsigned(url: str) -> None:
         httpx2.Response(
             200, json={"token": "sig=x", "msft:expiry": "2026-01-01T01:00:00"}
         ),
+        httpx2.Response(200, json={"token": "sig=x", "msft:expiry": "soon"}),
+        httpx2.Response(200, json={"token": "sig=x", "msft:expiry": 1767229200}),
         httpx2.Response(200, text="nope"),
         httpx2.Response(500),
     ],

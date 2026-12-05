@@ -1058,7 +1058,7 @@ Observed on 2026-12-05 with a test account: login 200, access token 1800 s, refr
 ### 9.3 URL policy (D8)
 
 **Normalization (D26).**
-`normalize.py` processes every STAC document when it is loaded, before any of its hrefs is used or served:
+`stac/normalize.py` processes every STAC document when it is loaded, before any of its hrefs is used or served (for search pages and collection lists, each member too):
 
 - Each href in `links` and `assets` is resolved against the URL the document was read from, not against its `self` link, to an absolute URL.
 - An href that resolves to a local file is removed from the normalized object: a `file` URL, an absolute path, or a relative href in a local document.
@@ -1069,7 +1069,8 @@ Observed on 2026-12-05 with a test account: login 200, access token 1800 s, refr
 The local root file of a mapped provider is the only local file that stacfs reads for catalog data.
 It is named by the trusted command line or config, its real path is resolved once at mount, and it is read with the `max_json_bytes` limit.
 
-`policy.py` checks every URL that comes from catalog JSON before `fetch.py` opens it.
+The fetcher (`net/fetcher.py`) checks every URL on every redirect hop before it opens it; the guarded transport (`net/guard.py`) checks the connected address.
+Credentials are configured only for the schemes below, so no credential can open another scheme.
 
 - **Schemes:** `https`, `http`, and the object-store schemes the transport supports (`s3`, `az`, `gs`).
   `file` and local paths are never allowed for a URL from catalog JSON (D26).

@@ -49,9 +49,9 @@ class Space:
     def get(self, url: str, total: int, layout: Layout) -> Archive:
         """Return the state of a zip and mark it used, creating it when needed.
 
-        A new zip drops the zips idle for longer than the idle limit, the
-        state of the same URL with another size, and the least recently used
-        zips above the count limit.
+        Each call drops the zips idle for longer than the idle limit. A new
+        zip also drops the state of the same URL with another size, and the
+        least recently used zips above the count limit.
 
         Args:
             url: The zip URL.

@@ -68,6 +68,8 @@ class ZipCache:
     ) -> Hold:
         """Open a member: pin it and start its extraction when needed.
 
+        Opening can drop other zips; their waiting reads wake up and fail.
+
         Args:
             url: The zip URL.
             total: The zip size.
@@ -79,7 +81,10 @@ class ZipCache:
             The handle state.
         """
         with self._lock:
+            before = self._space.zips()
             archive = self._space.get(url, total, layout)
+            if any(z.status.dropped for z in before):
+                self._lock.notify_all()
             archive.pins[member.index] += 1
             archive.want(member)
             for each in self._space.zips():

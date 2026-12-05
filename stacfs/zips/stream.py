@@ -85,7 +85,8 @@ class Stream:
 
         A wanted member can remove members of other zips; when it still
         does not fit, the waiting reads fail. A member that does not fit
-        ends the stream.
+        ends the stream. The output is created before the bytes are
+        reserved, so an output that cannot be created reserves nothing.
 
         Args:
             member: The next member.
@@ -94,16 +95,21 @@ class Stream:
             The output, or ``None``.
         """
         archive = self._archive
+        part = archive.origin.folder / f"{member.index}.part"
         with self._lock:
             wanted = member.index in archive.wanted
-            fits = not archive.status.dropped and self._space.reserve(
+            out = None if archive.status.dropped else part.open("wb")
+            fits = out is not None and self._space.reserve(
                 archive, member, evict=wanted
             )
             if wanted and not fits:
                 archive.fail(TOO_LARGE)
                 self._lock.notify_all()
-            if fits:
-                self._out = (archive.origin.folder / f"{member.index}.part").open("wb")
+            if out is not None and not fits:
+                out.close()
+                part.unlink()
+                out = None
+            self._out = out
         self.ended = not fits
         return self._out
 

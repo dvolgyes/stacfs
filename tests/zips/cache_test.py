@@ -2,11 +2,14 @@
 
 import os
 import threading
+import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from stacfs.errors import StacError
+from stacfs.zips.hold import Hold
 from tests.zips.packed import DEFLATED, STORED, pack
 from tests.zips.rig import Net, Rig, rig, shape
 
@@ -106,7 +109,7 @@ def test_a_short_stream_counts_as_a_failure(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes anywhere")
-def test_an_unwritable_cache_fails_the_read(tmp_path: Path) -> None:
+def test_an_unwritable_cache_fails_the_read_and_frees_its_bytes(tmp_path: Path) -> None:
     paused = threading.Event()
     r = rig(tmp_path, Net({URL: ZIP}, paused=paused, pause_at=0), retries=0)
     hold = r.open(URL, "a")
@@ -120,6 +123,7 @@ def test_an_unwritable_cache_fails_the_read(tmp_path: Path) -> None:
     finally:
         folder.chmod(0o700)
     assert err.value.code == 5
+    assert r.space.used == 0
 
 
 def test_a_member_larger_than_the_cache_gives_eio(tmp_path: Path) -> None:
@@ -168,6 +172,41 @@ def test_an_idle_zip_is_dropped(tmp_path: Path) -> None:
     assert [z.origin.url for z in r.space.zips()] == [OTHER]
 
 
+def test_a_read_of_a_zip_dropped_as_idle_ends(tmp_path: Path) -> None:
+    one = pack(("a", BODY["a"], STORED))
+    r = rig(tmp_path, Net({URL: ZIP, OTHER: one}), idle=10)
+    other = r.open(OTHER, "a")
+    r.read(other)
+    r.net.paused, r.net.pause_at = threading.Event(), 0
+    hold = r.open(URL, "a")
+    assert r.net.blocked.wait(5)
+    r.now[0] = 5
+    errors: list[StacError] = []
+    reader = threading.Thread(target=lambda: errors.append(failure(r, hold)))
+    reader.start()
+    until(lambda: hold.archive.status.last == 5)
+    r.now[0] = 16
+    r.read(other)
+    r.cache.release(r.open(OTHER, "a"))
+    reader.join(5)
+    r.net.paused.set()
+    assert not reader.is_alive()
+    assert "left the zip cache" in str(errors[0])
+
+
+def until(check: Callable[[], bool]) -> None:
+    deadline = time.monotonic() + 5
+    while not check():
+        assert time.monotonic() < deadline
+        time.sleep(0.001)
+
+
+def failure(r: Rig, hold: Hold) -> StacError:
+    with pytest.raises(StacError) as err:
+        r.read(hold)
+    return err.value
+
+
 def test_another_size_drops_the_extracted_members(tmp_path: Path) -> None:
     r = rig(tmp_path, Net({URL: ZIP}))
     h = r.open(URL, "a")
@@ -176,6 +215,7 @@ def test_another_size_drops_the_extracted_members(tmp_path: Path) -> None:
     longer = pack(*((n, b, STORED) for n, b in BODY.items()), ("e", b"e", STORED))
     r.net.zips[URL] = longer
     assert r.read(r.open(URL, "e")) == b"e"
+    until(lambda: not h.archive.status.running)
     assert all(f.startswith("2/") for f in r.files())
 
 

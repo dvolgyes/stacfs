@@ -2,7 +2,7 @@
 
 import time
 from collections.abc import Callable
-from contextlib import closing
+from contextlib import ExitStack
 from errno import EACCES, EIO
 
 import httpx2
@@ -18,6 +18,7 @@ from stacfs.net.bare import bare
 from stacfs.net.body import body
 from stacfs.net.cloud import Cloud
 from stacfs.net.copy import copy
+from stacfs.net.drain import drain
 from stacfs.net.fail import fail
 from stacfs.net.head import head
 from stacfs.net.hosts import Hosts
@@ -240,10 +241,9 @@ class Fetcher:
         for _ in range(self._net.redirects + 1):
             target = self._cloud.https(url)
             request, auth = self._request(method, target, payload, headers)
-            with (
-                self._hosts.gate(request.url.host),
-                closing(self._sender.send(request, target)) as resp,
-            ):
+            with self._hosts.gate(request.url.host), ExitStack() as stack:
+                resp = self._sender.send(request, target)
+                stack.callback(drain, resp)
                 status = resp.status_code
                 if status in _MOVED and "location" in resp.headers:
                     url = moved(target, resp.headers["location"])

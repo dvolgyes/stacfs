@@ -73,6 +73,20 @@ def local() -> Iterator[int]:
 
 class Counted(http.server.ThreadingHTTPServer):
     connections = 0
+    busy = 0
+
+    def handle_error(self, request: object, client_address: object) -> None:
+        _ = (request, client_address)
+
+
+REPLIES = {
+    "/doc": (200, {"Content-Type": "application/json"}, b'{"ok": true}'),
+    "/moved": (302, {"Location": "/doc"}, b"moved"),
+    "/missing": (404, {}, b"<Error><Code>NoSuchKey</Code></Error>"),
+    "/huge": (404, {}, b"x" * (1 << 20)),
+    "/busy": (503, {"Retry-After": "0"}, b"busy"),
+    "/unsized.tif": (206, {"Content-Range": "bytes 0-0/1000"}, b"x"),
+}
 
 
 class Sized(http.server.BaseHTTPRequestHandler):
@@ -85,8 +99,25 @@ class Sized(http.server.BaseHTTPRequestHandler):
 
     def do_HEAD(self) -> None:
         self.send_response(200)
-        self.send_header("Content-Length", "1000")
+        if self.path != "/unsized.tif":
+            self.send_header("Content-Length", "1000")
         self.end_headers()
+
+    def do_GET(self) -> None:
+        assert isinstance(self.server, Counted)
+        path = self.path
+        if path == "/busy":
+            self.server.busy += 1
+            path = "/busy" if self.server.busy == 1 else "/doc"
+        status, headers, data = REPLIES[path]
+        if path == "/unsized.tif":
+            assert self.headers["Range"] == "bytes=0-0"
+        self.send_response(status)
+        for key, value in headers.items():
+            self.send_header(key, value)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
     def log_message(self, format: str, *args: object) -> None:
         _ = (format, args)
@@ -110,6 +141,45 @@ def test_sizes_reuse_one_connection(keepalive: Counted) -> None:
         fetcher = Fetcher(client, (), Net())
         assert [fetcher.size(url) for _ in range(3)] == [Measure(1000)] * 3
     assert keepalive.connections == 1
+
+
+def served(server: Counted) -> tuple[httpx2.Client, str]:
+    guarded = Guarded(Guard(frozenset({"127.0.0.1"})))
+    return httpx2.Client(
+        transport=guarded
+    ), f"http://127.0.0.1:{server.server_address[1]}"
+
+
+def test_small_replies_keep_the_connection(keepalive: Counted) -> None:
+    client, base = served(keepalive)
+    with client:
+        fetcher = Fetcher(client, (), Net(), sleep=lambda _: None)
+        assert fetcher.json(f"{base}/moved") == {"ok": True}
+        with pytest.raises(StacError):
+            _ = fetcher.json(f"{base}/missing")
+        assert fetcher.json(f"{base}/busy") == {"ok": True}
+        assert fetcher.json(f"{base}/doc") == {"ok": True}
+    assert keepalive.connections == 1
+
+
+def test_one_byte_size_reads_keep_the_connection(keepalive: Counted) -> None:
+    client, base = served(keepalive)
+    with client:
+        fetcher = Fetcher(client, (), Net())
+        assert [fetcher.size(f"{base}/unsized.tif").size for _ in range(3)] == [
+            1000
+        ] * 3
+    assert keepalive.connections == 1
+
+
+def test_a_large_error_body_is_not_read(keepalive: Counted) -> None:
+    client, base = served(keepalive)
+    with client:
+        fetcher = Fetcher(client, (), Net())
+        with pytest.raises(StacError):
+            _ = fetcher.json(f"{base}/huge")
+        assert fetcher.json(f"{base}/doc") == {"ok": True}
+    assert keepalive.connections == 2
 
 
 def test_guard_refuses_loopback(local: int) -> None:

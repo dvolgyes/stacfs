@@ -10,6 +10,7 @@ import httpx2
 from stacfs.config.net import Net
 from stacfs.errors import StacError
 from stacfs.net.bare import bare
+from stacfs.net.drain import drain
 from stacfs.net.retry import RETRY, wait
 
 
@@ -67,5 +68,5 @@ class Sender:
             )
             if resp.status_code not in RETRY or delay is None:
                 return resp
-            resp.close()
+            drain(resp)
             self.sleep(delay)

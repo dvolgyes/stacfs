@@ -1236,6 +1236,9 @@ Requirements on any transport, observed on real providers (§19.1):
   `Retry-After` (seconds or HTTP date) replaces the backoff; a value above `max_retry_after_seconds` (60) fails at once instead of blocking a FUSE call.
   Other statuses fail at once, with the status in the error (Copernicus Data Space answers 429 under load).
 - **Limits:** `timeout_seconds` (30) for each connect, read, and write; `max_redirects` (5) per request; `max_connections_per_host` (16), lower for named hosts such as the Copernicus Data Space download host (4).
+- **Connection reuse:** the pool keeps a connection only when its reply was read to the end.
+  A reply that is closed unread (a redirect, a 401 before a retry, a retried status, an error, a one-byte size read) is first read to its end when its body declares and holds at most 64 KiB.
+  A larger body, or one read in part (a range read answered with the whole object, the plain-GET size fallback), closes its connection, so no request reads more than 64 KiB it does not need.
 - **Anonymous S3:** an `s3://bucket/key` href without configured credentials is read over HTTPS from the bucket's own region.
   The region comes from the `x-amz-bucket-region` header of one HEAD request per bucket, cached for the mount (Digital Earth Africa uses the opt-in region `af-south-1`, where the global endpoint does not work).
   Bucket name and region are validated before they become part of a host name.

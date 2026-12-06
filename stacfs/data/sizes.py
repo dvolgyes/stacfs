@@ -139,7 +139,9 @@ class Sizes:
             raise
         if not found.ranged:
             self._unranged(url)
-        return found.size if found.size is not None else self._spool.size(url)
+        if found.size is not None:
+            return found.size
+        return self._spool.size(url, self._remote.download)
 
 
 def _copy(exc: StacError) -> StacError:

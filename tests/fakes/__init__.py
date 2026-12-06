@@ -153,7 +153,7 @@ def make(
     reader = Reader(
         remote,
         Blocks.sized(cache),
-        Spool(tmp_path, remote, size=1 << 20, largest=1 << 20),
+        Spool(tmp_path, size=1 << 20, largest=1 << 20),
         ttl=60.0,
         run=run,
     )

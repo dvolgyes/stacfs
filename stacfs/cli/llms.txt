@@ -169,7 +169,7 @@ The `access` file of an asset tells the strategy, once the first read or size re
   An object larger than `max_spool_bytes` (default 2 GiB) fails with `EIO`.
 
 **Sizes.**
-`st_size` of a data file comes from, in order: the asset's `file:size`; one HEAD request; a one-byte range read; a plain GET whose stream ends after the headers; the spool.
+`st_size` of a data file comes from, in order: the asset's `file:size`; one HEAD request; a one-byte range read; a plain GET, whose body goes to the spool when it states no length or at most 1 MiB; the spool.
 
 - `ls -l` of an item shows a declared or known size without a request; a file whose size is unknown is looked up when `ls -l` asks for it.
 - The first size request in an item also measures the other data files of that item in the background, so `ls -l` of an item waits about one round trip, not one per file.

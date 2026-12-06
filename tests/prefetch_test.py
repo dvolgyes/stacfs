@@ -98,7 +98,7 @@ def reader(
     run: Callable[[Job], None] = lambda job: job(),
     cache: int = 1 << 30,
 ) -> Reader:
-    spool = Spool(tmp, store, size=len(DATA), largest=len(DATA))
+    spool = Spool(tmp, size=len(DATA), largest=len(DATA))
     return Reader(
         store,
         Blocks.sized(cache),

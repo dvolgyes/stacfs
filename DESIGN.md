@@ -801,7 +801,7 @@ The `access` file reports the strategy for the asset.
 | Strategy | When | Behavior |
 | -- | -- | -- |
 | `range` | The server answers a Range request with 206 | Ranged reads through the block cache (§13). |
-| `spool` | The server ignores Range (answers 200) | The object streams once into the disk spool; reads serve from the spool. Objects above `max_spool_bytes` (default 2 GiB) fail with `EIO`. |
+| `spool` | The server ignores Range (answers 200) | The body of that 200 streams into the disk spool, so the object is downloaded once; reads serve from the spool. Objects above `max_spool_bytes` (default 2 GiB) fail with `EIO`, before the body is read when the reply declares its length. |
 
 `access` also notes when a TIFF asset is not marked cloud-optimized, because ranged reads then work but are inefficient.
 Detection happens on the first read and is cached per URL.
@@ -830,7 +830,8 @@ All observed range-capable providers answer 206 also without `Accept-Ranges` (sw
 
 1. the asset's `file:size`,
 2. one cached HEAD request (single-flight per URL); when it states no size, a one-byte range read,
-3. when the range read fails with a 5xx status, a plain GET whose stream closes after the headers; reads of that object then go through the spool,
+3. when the range read fails with a 5xx status, a plain GET; reads of that object then go through the spool.
+   A body that declares no length, or at most 1 MiB, goes to the spool at once; a larger one is not read, and its connection closes, so a `stat` never downloads a large object,
 4. the spool, for objects without `Content-Length` and below `max_spool_bytes`.
 
 If none succeeds, `getattr` fails with `EIO`.
@@ -1301,7 +1302,9 @@ Requirements on any transport, observed on real providers (§19.1):
   When a host has no free slot, waiting normal requests get the next free slot before waiting background prefetches (§8.4).
 - **Connection reuse:** the pool keeps a connection only when its reply was read to the end.
   A reply that is closed unread (a redirect, a 401 before a retry, a retried status, an error, a one-byte size read) is first read to its end when its body declares and holds at most 64 KiB.
-  A larger body, or one read in part (a range read answered with the whole object, the plain-GET size fallback), closes its connection, so no request reads more than 64 KiB it does not need.
+  A whole object that a request got without asking for it goes to the spool, read to its end, so the read that needs it sends no second request and the connection stays:
+  the body of a range read answered with 200 (§8.2), and the body of the plain-GET size fallback when it declares no length or at most 1 MiB (§8.3).
+  A larger body, or one read in part, closes its connection, so no request reads more than it needs.
 - **Anonymous S3:** an `s3://bucket/key` href without configured credentials is read over HTTPS from the bucket's own region.
   The region comes from the `x-amz-bucket-region` header of one HEAD request per bucket, cached for the mount (Digital Earth Africa uses the opt-in region `af-south-1`, where the global endpoint does not work).
   Bucket name and region are validated before they become part of a host name.

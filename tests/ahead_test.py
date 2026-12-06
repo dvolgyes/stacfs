@@ -52,7 +52,7 @@ class Store:
 
 
 def reader(tmp: Path, store: Store) -> Reader:
-    spool = Spool(tmp, store, size=1 << 20, largest=1 << 20)
+    spool = Spool(tmp, size=1 << 20, largest=1 << 20)
     r = Reader(store, Blocks.sized(256 << 20), spool, ttl=60.0, run=lambda job: job())
     r.opened(1, URL)
     return r

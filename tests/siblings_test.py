@@ -60,7 +60,7 @@ class Many(Backend):
 
 
 def reader(tmp_path: Path, store: Store) -> Reader:
-    spool = Spool(tmp_path, store, size=1 << 20, largest=1 << 20)
+    spool = Spool(tmp_path, size=1 << 20, largest=1 << 20)
     return Reader(store, Blocks.sized(1 << 20), spool, ttl=60.0)
 
 

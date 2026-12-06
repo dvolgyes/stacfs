@@ -1,9 +1,10 @@
 """HTTP requests under the URL policy, with credentials and checks (§8.2, §9)."""
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import ExitStack
 from errno import EACCES, EIO
+from functools import partial
 
 import httpx2
 
@@ -31,6 +32,7 @@ from stacfs.net.sender import Sender
 from stacfs.net.sink import Sink
 from stacfs.net.site import site
 from stacfs.net.sized import sized
+from stacfs.net.spill import Spill
 from stacfs.net.split import split
 from stacfs.net.streamed import streamed
 from stacfs.net.window import Window
@@ -41,6 +43,7 @@ type Json = dict[str, object]
 _MOVED = frozenset({301, 302, 303, 307, 308})
 _IDENTITY = "identity"
 _SERVER_ERROR = 500
+_KEEP = 1 << 20
 
 
 class Fetcher:
@@ -52,22 +55,22 @@ class Fetcher:
     not data. Errors name URLs without their query and never chain the
     transport exception, whose text can hold a signed URL.
 
-    :ivar _client: HTTP client with a ``Guarded`` transport; follows no redirects.
     :ivar _credentials: The credentials list.
     :ivar _net: Transport settings.
     :ivar _hosts: Concurrent request limits per host.
     :ivar _cloud: Maps anonymous object-store URLs to HTTPS.
     :ivar _relay: fsspec filesystems for credentialed object-store URLs.
     :ivar _sender: Sends requests with retries.
+    :ivar _spill: Takes whole bodies that a request got without asking.
     """
 
-    _client: httpx2.Client
     _credentials: tuple[Credential, ...]
     _net: Net
     _hosts: Hosts
     _cloud: Cloud
     _relay: Relay
     _sender: Sender
+    _spill: Spill | None
 
     def __init__(
         self,
@@ -76,6 +79,7 @@ class Fetcher:
         net: Net,
         *,
         sleep: Callable[[float], None] = time.sleep,
+        spill: Spill | None = None,
     ) -> None:
         """Create the fetcher.
 
@@ -84,14 +88,17 @@ class Fetcher:
             credentials: The credentials list.
             net: Transport settings.
             sleep: Waits between retries.
+            spill: Takes the whole body of a range read that the server
+                answers with the object, and the small body of a plain GET
+                that states a size; ``None`` leaves them unread.
         """
-        self._client = client
         self._credentials = credentials
         self._net = net
         self._hosts = Hosts(net.connections, net.hosts)
         self._cloud = Cloud(client)
         self._relay = Relay()
         self._sender = Sender(client, net, sleep)
+        self._spill = spill
 
     def json(self, url: str, *, payload: Json | None = None) -> Json:
         """Return the JSON object at ``url``; POST ``payload`` when given.
@@ -123,6 +130,9 @@ class Fetcher:
     def read(self, url: str, window: Window) -> bytes | None:
         """Return the bytes of ``window``, or ``None`` when the server ignores ranges.
 
+        When the server answers with the whole object, the body goes to the
+        spill, so the spool needs no second request.
+
         Args:
             url: The object URL.
             window: The bytes to read.
@@ -134,16 +144,17 @@ class Fetcher:
         if store is not None:
             return self._relay.read(url, store, window, window.stop - window.start)
         headers = {"Range": window.header(), "Accept-Encoding": _IDENTITY}
-        return self._exchange(
-            "GET", url, None, headers, lambda r, u: ranged(r, u, window)
-        )
+        spill = partial(self._spill, url) if self._spill else None
+        consume = partial(ranged, window=window, spill=spill)
+        return self._exchange("GET", url, None, headers, consume)
 
     def size(self, url: str) -> Measure:
         """Return the object size from HEAD, else from a one-byte read.
 
         When the one-byte read fails with a 5xx status, a plain GET states
-        the size in its headers; the stream closes before the body, and the
-        measure says that range reads fail.
+        the size in its headers, and the measure says that range reads fail.
+        Its body goes to the spill when it states no size or at most 1 MiB;
+        a larger body is not read, and its connection closes.
 
         Args:
             url: The object URL.
@@ -170,7 +181,9 @@ class Fetcher:
         except StacError as exc:
             if exc.status is None or exc.status < _SERVER_ERROR:
                 raise
-        return Measure(self._exchange("GET", url, None, plain, _loud), ranged=False)
+        spill = partial(self._spill, url) if self._spill else None
+        whole = partial(_loud, spill=spill)
+        return Measure(self._exchange("GET", url, None, plain, whole), ranged=False)
 
     def download(
         self,
@@ -296,7 +309,7 @@ class Fetcher:
             raise StacError(EACCES, f"{bare(url)}: scheme not allowed")
         auth = self._auth(url)
         signed = auth.sign(url) if auth else Signed(url)
-        request = self._client.build_request(
+        request = self._sender.client.build_request(
             method, signed.url, headers=headers | dict(signed.headers), json=payload
         )
         return request, auth
@@ -308,7 +321,16 @@ def _login(resp: httpx2.Response, url: str, origin: tuple[str, str]) -> None:
         raise StacError(EACCES, f"{bare(url)}: redirected to a login page")
 
 
-def _loud(resp: httpx2.Response, url: str) -> int | None:
+def _loud(
+    resp: httpx2.Response,
+    url: str,
+    *,
+    spill: Callable[[Iterable[bytes], int | None], None] | None = None,
+) -> int | None:
     if resp.status_code not in {200, 203, 206}:
         fail("GET", url, resp.status_code)
-    return sized(resp)
+    found = sized(resp)
+    whole = resp.status_code in {200, 203}
+    if spill and whole and (found is None or found <= _KEEP):
+        spill(resp.iter_bytes(), found)
+    return found

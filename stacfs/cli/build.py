@@ -2,7 +2,7 @@
 
 import os
 import time
-from contextlib import ExitStack, closing
+from contextlib import ExitStack
 from importlib.metadata import version
 from pathlib import Path
 
@@ -13,15 +13,12 @@ from loguru import logger
 from stacfs._vendor.mfusepy import fuse_invalidate_path
 from stacfs.auth.cdse import Cdse
 from stacfs.cli.credentials import DOWNLOAD, credentials
+from stacfs.cli.data import data
 from stacfs.cli.meta import meta
 from stacfs.cli.plan import Plan
 from stacfs.cli.sources import sources
 from stacfs.cli.start import start
 from stacfs.config.model import Config
-from stacfs.data.blocks import Blocks
-from stacfs.data.pool import Pool
-from stacfs.data.reader import Reader
-from stacfs.data.spool import Spool
 from stacfs.errorlog import ErrorLog
 from stacfs.errors import StacError
 from stacfs.fs.stacfs import Stacfs
@@ -77,7 +74,7 @@ def build(plan: Plan, work: Path, stack: ExitStack) -> Stacfs:
     )
     if isinstance(found, Invalid):
         raise click.ClickException(found.reason)
-    fetcher = Fetcher(client, found, config.net)
+    fetcher, reader = data(client, found, config, work / "spool", stack)
     log = ErrorLog()
     providers = sources(
         plan.specs,
@@ -92,17 +89,6 @@ def build(plan: Plan, work: Path, stack: ExitStack) -> Stacfs:
             _unzip(fetcher, config, work / "zips", stack),
         ),
     )
-    cache = config.limits.cache
-    reader = Reader(
-        fetcher,
-        Blocks.sized(cache.blocks),
-        Spool(work / "spool", fetcher, size=cache.spool, largest=cache.largest),
-        ttl=lifetimes.item,
-        failed=lifetimes.failure,
-        workers=config.net.connections,
-        run=stack.enter_context(closing(Pool(4, "stacfs-ahead"))),
-    )
-    stack.callback(reader.close)
     results = Results(config.limits.search, ttl=lifetimes.result)
     mount = Mount(
         providers,

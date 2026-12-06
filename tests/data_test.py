@@ -77,7 +77,7 @@ def reader(
     return Reader(
         fake,
         Blocks.sized(blocks),
-        Spool(tmp_path, fake, size=spool, largest=len(DATA)),
+        Spool(tmp_path, size=spool, largest=len(DATA)),
         ttl=60.0,
     )
 
@@ -161,33 +161,33 @@ def test_ignored_ranges_spool_once(tmp_path: Path) -> None:
 
 def test_spool_evicts_and_reloads(tmp_path: Path) -> None:
     fake = Fake(ranges=False)
-    spool = Spool(tmp_path, fake, size=len(DATA), largest=len(DATA))
+    spool = Spool(tmp_path, size=len(DATA), largest=len(DATA))
     other = "https://data.example/b.tif"
-    assert spool.read(URL, Window(0, 3)) == DATA[:3]
-    assert spool.read(other, Window(0, 3)) == DATA[:3]
+    assert spool.read(URL, Window(0, 3), fake.download) == DATA[:3]
+    assert spool.read(other, Window(0, 3), fake.download) == DATA[:3]
     assert len(list(tmp_path.iterdir())) == 1
-    assert spool.read(URL, Window(1, 4)) == DATA[1:4]
+    assert spool.read(URL, Window(1, 4), fake.download) == DATA[1:4]
     assert fake.downloads == 3
 
 
 def test_a_removed_spool_file_is_downloaded_again(tmp_path: Path) -> None:
     fake = Fake(ranges=False)
-    spool = Spool(tmp_path, fake, size=1 << 30, largest=len(DATA))
-    assert spool.size(URL) == len(DATA)
+    spool = Spool(tmp_path, size=1 << 30, largest=len(DATA))
+    assert spool.size(URL, fake.download) == len(DATA)
     for path in tmp_path.iterdir():
         path.unlink()
-    assert spool.read(URL, Window(1, 4)) == DATA[1:4]
+    assert spool.read(URL, Window(1, 4), fake.download) == DATA[1:4]
     for path in tmp_path.iterdir():
         path.unlink()
-    assert spool.size(URL) == len(DATA)
+    assert spool.size(URL, fake.download) == len(DATA)
     assert fake.downloads == 3
 
 
 def test_spool_limit_and_cleanup(tmp_path: Path) -> None:
     fake = Fake(ranges=False)
-    spool = Spool(tmp_path, fake, size=1 << 30, largest=10)
+    spool = Spool(tmp_path, size=1 << 30, largest=10)
     with pytest.raises(StacError):
-        spool.read(URL, Window(0, 3))
+        spool.read(URL, Window(0, 3), fake.download)
     assert not list(tmp_path.iterdir())
 
 
@@ -232,7 +232,7 @@ def test_other_failures_are_remembered_briefly(tmp_path: Path, code: int) -> Non
     r = Reader(
         fake,
         Blocks.sized(1 << 20),
-        Spool(tmp_path, fake, size=1 << 20, largest=len(DATA)),
+        Spool(tmp_path, size=1 << 20, largest=len(DATA)),
         ttl=3600.0,
         failed=60.0,
         clock=lambda: now[0],

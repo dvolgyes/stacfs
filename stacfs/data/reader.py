@@ -187,4 +187,4 @@ class Reader:
                 self._ahead.follow(url, handle, window, total)
                 return data[: stop - offset]
             self._access.put(url, "spool")
-        return self._spool.read(url, window)
+        return self._spool.read(url, window, self._remote.download)

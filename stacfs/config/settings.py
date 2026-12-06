@@ -5,6 +5,7 @@ from collections.abc import Callable, Mapping
 from types import MappingProxyType
 
 from stacfs.config.cache import Cache
+from stacfs.config.columns import columns
 from stacfs.config.lifetimes import Lifetimes
 from stacfs.config.limits import Limits
 from stacfs.config.net import Net
@@ -39,6 +40,7 @@ SEARCH = MappingProxyType(
         "max_listed_pages": "pages",
         "max_query_dirs": "dirs",
         "static_scan_limit": "scan",
+        "tsv_columns": "columns",
     }
 )
 CACHE = MappingProxyType(
@@ -66,7 +68,8 @@ def settings(doc: Mapping[str, object]) -> tuple[Net, Limits] | Invalid:
 
     Each value must be a number of the field's type, at least 1 (at least
     0 for ``max_retries`` and ``max_redirects``); ``max_listed_pages`` is at
-    most 9999. Keys not in ``KEYS`` are ignored here.
+    most 9999. ``tsv_columns`` is a list of property names. Keys not in
+    ``KEYS`` are ignored here.
 
     Args:
         doc: The top-level config mapping.
@@ -96,12 +99,16 @@ def _group[T](
     kind: Callable[..., T], doc: Mapping[str, object], keys: Mapping[str, str]
 ) -> T | Invalid:
     base = kind()
-    changes: dict[str, int | float] = {}
+    changes: dict[str, int | float | tuple[str, ...]] = {}
     for key, attr in keys.items():
         if key in doc:
             span = (_FLOOR.get(key, 1), _CEILING.get(key, math.inf))
             whole = isinstance(getattr(base, attr), int)
-            value = _number(key, doc[key], span, whole=whole)
+            value = (
+                columns(doc[key])
+                if key == "tsv_columns"
+                else _number(key, doc[key], span, whole=whole)
+            )
             if isinstance(value, Invalid):
                 return value
             changes[attr] = value

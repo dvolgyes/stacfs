@@ -13,6 +13,8 @@ class Search:
     :ivar pages: Most page directories listed (``max_listed_pages``).
     :ivar dirs: Most registered query directories (``max_query_dirs``).
     :ivar scan: Most items a static catalog scan reads (``static_scan_limit``).
+    :ivar columns: Item properties in ``results.tsv`` after the fixed
+        columns (``tsv_columns``).
     """
 
     items: int = 1000
@@ -21,3 +23,4 @@ class Search:
     pages: int = 9999
     dirs: int = 1000
     scan: int = 10000
+    columns: tuple[str, ...] = ("eo:cloud_cover", "platform", "gsd", "proj:code")

@@ -6,8 +6,6 @@ from stacfs.clean import clean
 from stacfs.results.outcome import Outcome
 from stacfs.results.stated import stated
 
-COLUMNS = ("eo:cloud_cover", "platform", "gsd", "proj:code")
-
 
 def tsv(outcome: Outcome) -> bytes:
     """Return a header and one row per item, in result order.
@@ -18,7 +16,7 @@ def tsv(outcome: Outcome) -> bytes:
     Returns:
         The file content.
     """
-    rows = [["rank", "provider", "collection", "id", "datetime", *COLUMNS]]
+    rows = [["rank", "provider", "collection", "id", "datetime", *outcome.columns]]
     for rank, (provider, doc) in enumerate(outcome.hits(), start=1):
         props = doc.get("properties")
         found = props if isinstance(props, dict) else {}
@@ -29,7 +27,7 @@ def tsv(outcome: Outcome) -> bytes:
                 _cell(doc.get("collection")),
                 _cell(doc.get("id")),
                 _cell(found.get("datetime")),
-                *(_cell(stated(doc, found, key)) for key in COLUMNS),
+                *(_cell(stated(doc, found, key)) for key in outcome.columns),
             ]
         )
     return "".join("\t".join(row) + "\n" for row in rows).encode()

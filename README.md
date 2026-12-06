@@ -103,6 +103,7 @@ credentials:
     auth: {type: header, header: X-API-Key, value: '${INTERNAL_STAC_KEY}'}
 default_limit: 100
 result_ttl_seconds: 300
+tsv_columns: [eo:cloud_cover, platform, gsd, proj:code]
 ```
 
 A credential goes only to URLs under its `match` prefix, never to another origin, and never over plain `http`.

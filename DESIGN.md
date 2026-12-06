@@ -434,7 +434,7 @@ They cover every item below the scope of the query directory: root scope covers 
 | `status.json` | `{"state": "pending" \| "ok" \| "partial" \| "error", "executed_at", "name", "effective": {...}, "warnings": [], "error": {...} \| null, "request": {...}}`. `name` is the query label or `null`; `effective` is the effective filter. Always readable. |
 | `count.txt` | Matched count as an integer, or `unknown`. |
 | `context.json` | `{"matched", "matched_kind": "exact" \| "estimate" \| "unknown", "returned", "limit", "truncated"}`; `truncated` is `true` when the server has, or may have, items that the result files omit, because of `limit`, `max_result_items`, or the merge of several providers |
-| `results.tsv` | Header row, then one row per item: `rank`, `provider`, `collection`, `id`, `datetime`, then the columns in `tsv_columns` (default `eo:cloud_cover`, `platform`, `gsd`, `proj:code`). `proj:code` falls back to `EPSG:<proj:epsg>`, and `gsd` to the finest asset `gsd`. Empty cell when absent. |
+| `results.tsv` | Header row, then one row per item: `rank`, `provider`, `collection`, `id`, `datetime`, then the item properties in `tsv_columns` (default `eo:cloud_cover`, `platform`, `gsd`, `proj:code`; at most 32 distinct printable names of 1 to 256 characters, the same for the whole mount). `proj:code` falls back to `EPSG:<proj:epsg>`, and `gsd` to the finest asset `gsd`. Empty cell when absent. |
 | `results.geojson` | FeatureCollection of the exposed items, hrefs redacted (§8.6). |
 
 `results.tsv` carries the server's order.

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from errno import EIO
 
 from stacfs.backends.page import Matched
+from stacfs.config.search import Search
 from stacfs.errors import StacError
 from stacfs.query.model import Query
 from stacfs.results.merge import Hit, merge
@@ -19,6 +20,7 @@ class Outcome:
     :ivar parts: Provider name and snapshot, in provider-name order.
     :ivar keep: Most items in the result files.
     :ivar problem: Why the written filter is invalid; such a query sends nothing.
+    :ivar columns: Item properties in ``results.tsv`` after the fixed columns.
     """
 
     query: Query
@@ -26,6 +28,7 @@ class Outcome:
     parts: tuple[tuple[str, Progress], ...]
     keep: int
     problem: str | None = None
+    columns: tuple[str, ...] = Search.columns
 
     @property
     def state(self) -> State:

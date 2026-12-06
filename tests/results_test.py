@@ -3,6 +3,7 @@
 import json
 import threading
 import time
+from dataclasses import replace
 from errno import EACCES, EIO
 
 import pytest
@@ -273,6 +274,13 @@ def test_tsv_has_a_header_then_ranked_rows() -> None:
         "datetime",
     ]
     assert row.split("\t")[:6] == ["1", "pc", "c", "i0", "2024-01-01T00:00:00Z", "3.5"]
+
+
+def test_tsv_has_the_configured_columns() -> None:
+    chosen = replace(DONE, columns=("gsd", "eo:cloud_cover", "x:none"))
+    header, row = tsv(chosen).decode().splitlines()
+    assert header.split("\t")[5:] == ["gsd", "eo:cloud_cover", "x:none"]
+    assert row.split("\t")[5:] == ["", "3.5", ""]
 
 
 def test_context_and_geojson() -> None:

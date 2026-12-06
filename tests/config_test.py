@@ -51,6 +51,38 @@ def test_settings() -> None:
     assert limits.zips.idle == 60.0
     assert limits.lifetimes.meta == 300.0
     assert limits.lifetimes.failure == 5.0
+    assert limits.search.columns == ("eo:cloud_cover", "platform", "gsd", "proj:code")
+
+
+@pytest.mark.parametrize(
+    ("text", "columns"),
+    [
+        ("tsv_columns: [platform, 'sat:orbit_state']", ("platform", "sat:orbit_state")),
+        ("tsv_columns: []", ()),
+    ],
+)
+def test_tsv_columns(text: str, columns: tuple[str, ...]) -> None:
+    cfg = ok(text)
+    assert cfg.limits.search.columns == columns
+    shown = json.loads(json.dumps(view(cfg)))
+    assert shown["limits"]["search"]["columns"] == list(columns)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "platform",
+        "[1]",
+        "['']",
+        "[a, a]",
+        '["a\\tb"]',
+        '["a\\nb"]',
+        f"[{', '.join(f'c{i}' for i in range(33))}]",
+        f"[{'x' * 257}]",
+    ],
+)
+def test_refused_tsv_columns(value: str) -> None:
+    assert refused(f"tsv_columns: {value}").startswith("config: tsv_columns ")
 
 
 @pytest.mark.parametrize(

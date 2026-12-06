@@ -42,5 +42,9 @@ def gather(
         known = [results.find(mount.sources[n].spec.name, query) for n in names]
         found = [Progress() if s is None else s.progress for s in known]
     return Outcome(
-        query, label, tuple(zip(names, found, strict=True)), results.keep(query)
+        query,
+        label,
+        tuple(zip(names, found, strict=True)),
+        results.keep(query),
+        columns=results.search.columns,
     )

@@ -19,6 +19,7 @@ from stacfs.net.body import body
 from stacfs.net.cloud import Cloud
 from stacfs.net.copy import copy
 from stacfs.net.fail import fail
+from stacfs.net.head import head
 from stacfs.net.hosts import Hosts
 from stacfs.net.moved import moved
 from stacfs.net.pour import pour
@@ -146,9 +147,7 @@ class Fetcher:
         store = self._store(url)
         if store is not None:
             return self._relay.size(url, store)
-        found = self._exchange(
-            "HEAD", url, None, {"Accept-Encoding": _IDENTITY}, lambda r, _: sized(r)
-        )
+        found = self._exchange("HEAD", url, None, {"Accept-Encoding": _IDENTITY}, head)
         if found is not None:
             return found
         headers = {"Range": Window(0, 1).header(), "Accept-Encoding": _IDENTITY}

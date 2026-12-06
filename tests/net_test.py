@@ -10,9 +10,11 @@ from errno import EACCES
 import httpx2
 import pytest
 
+from stacfs.config.net import Net
 from stacfs.errors import StacError
 from stacfs.net.address import public
 from stacfs.net.bare import bare
+from stacfs.net.fetcher import Fetcher
 from stacfs.net.guard import Guard
 from stacfs.net.redact import redact
 from stacfs.net.retry import wait
@@ -66,6 +68,47 @@ def local() -> Iterator[int]:
     yield server.server_address[1]
     server.shutdown()
     server.server_close()
+
+
+class Counted(http.server.ThreadingHTTPServer):
+    connections = 0
+
+
+class Sized(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def setup(self) -> None:
+        super().setup()
+        assert isinstance(self.server, Counted)
+        self.server.connections += 1
+
+    def do_HEAD(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Length", "1000")
+        self.end_headers()
+
+    def log_message(self, format: str, *args: object) -> None:
+        _ = (format, args)
+
+
+@pytest.fixture
+def keepalive() -> Iterator[Counted]:
+    server = Counted(("127.0.0.1", 0), Sized)
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+    )
+    thread.start()
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+def test_sizes_reuse_one_connection(keepalive: Counted) -> None:
+    url = f"http://127.0.0.1:{keepalive.server_address[1]}/a.tif"
+    with httpx2.Client(transport=Guarded(Guard(frozenset({"127.0.0.1"})))) as client:
+        fetcher = Fetcher(client, (), Net())
+        assert [fetcher.size(url) for _ in range(3)] == [1000] * 3
+    assert keepalive.connections == 1
 
 
 def test_guard_refuses_loopback(local: int) -> None:

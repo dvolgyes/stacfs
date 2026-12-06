@@ -57,19 +57,20 @@ def _page(client: httpx2.Client, url: str) -> tuple[list[Json], str | None]:
     if not isinstance(doc, dict):
         raise click.ClickException(f"GET {where} returned JSON that is not an object")
     entries = doc.get("collections")
+    found = entries if isinstance(entries, list) else []
     links = doc.get("links")
     for link in links if isinstance(links, list) else []:
-        match link:
-            # pyrefly: ignore[not-callable]
-            case {"rel": "next", "href": href} if isinstance(href, str):
-                nxt = urljoin(url, href)
-                if urlsplit(nxt)[:2] == urlsplit(url)[:2]:
-                    return entries if isinstance(entries, list) else [], nxt
-                logger.warning(
-                    "not following a next link to another origin: {}",
-                    urlsplit(nxt).netloc,
-                )
-    return entries if isinstance(entries, list) else [], None
+        href = isinstance(link, dict) and link.get("rel") == "next" and link.get("href")
+        if not isinstance(href, str):
+            continue
+        nxt = urljoin(url, href)
+        if urlsplit(nxt)[:2] == urlsplit(url)[:2]:
+            return found, nxt
+        logger.warning(
+            "not following a next link to another origin: {}",
+            urlsplit(nxt).netloc,
+        )
+    return found, None
 
 
 def _row(collection: dict[str, Json]) -> dict[str, str]:

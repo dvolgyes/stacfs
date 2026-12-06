@@ -49,16 +49,14 @@ def _asset(client: httpx2.Client, root: str, cid: str, account: str) -> str | No
     doc = (
         cast("Json", resp.json()) if resp.status_code == httpx2.codes.OK.value else None
     )
-    match doc:
-        # pyrefly: ignore[not-callable]
-        case {"features": [{"assets": assets}, *_]} if isinstance(assets, dict):
-            hrefs = [
-                asset.get("href")
-                for asset in assets.values()
-                if isinstance(asset, dict)
-            ]
-        case _:
-            hrefs = []
+    features = doc.get("features") if isinstance(doc, dict) else None
+    first = features[0] if isinstance(features, list) and features else None
+    assets = first.get("assets") if isinstance(first, dict) else None
+    hrefs = (
+        [asset.get("href") for asset in assets.values() if isinstance(asset, dict)]
+        if isinstance(assets, dict)
+        else []
+    )
     host = f"{account}.blob.core.windows.net"
     return next(
         (h for h in hrefs if isinstance(h, str) and urlsplit(h)[:2] == ("https", host)),

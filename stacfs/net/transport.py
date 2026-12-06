@@ -12,7 +12,9 @@ class Guarded(httpx2.HTTPTransport):
     ``httpx2.HTTPTransport`` takes no network backend, so the constructor
     replaces its connection pool with one that uses the guard. Proxies from
     the environment are not used, because a proxy would hide the connected
-    address.
+    address. An idle connection stays in the pool for 90 s, so a reader that
+    pauses between files does not pay a new TLS handshake; a connection that
+    the server closed first is not reused.
 
     :ivar _pool: The connection pool, with the guard as network backend.
     """
@@ -32,6 +34,6 @@ class Guarded(httpx2.HTTPTransport):
             ssl_context=context,
             max_connections=connections,
             max_keepalive_connections=connections,
-            keepalive_expiry=30.0,
+            keepalive_expiry=90.0,
             network_backend=guard,
         )

@@ -1301,7 +1301,7 @@ Requirements on any transport, observed on real providers (§19.1):
   Other statuses fail at once, with the status in the error (Copernicus Data Space answers 429 under load).
 - **Limits:** `timeout_seconds` (30) for each connect, read, and write; `max_redirects` (5) per request; `max_connections_per_host` (16), lower for named hosts such as the Copernicus Data Space download host (4).
   When a host has no free slot, waiting normal requests get the next free slot before waiting background prefetches (§8.4).
-- **Connection reuse:** the pool keeps a connection only when its reply was read to the end.
+- **Connection reuse:** the pool keeps a connection only when its reply was read to the end, and for at most 90 s without use; a connection that the server closed first is not reused.
   A reply that is closed unread (a redirect, a 401 before a retry, a retried status, an error, a one-byte size read) is first read to its end when its body declares and holds at most 64 KiB.
   A whole object that a request got without asking for it goes to the spool, read to its end, so the read that needs it sends no second request and the connection stays:
   the body of a range read answered with 200 (§8.2), and the body of the plain-GET size fallback when it declares no length or at most 1 MiB (§8.3).

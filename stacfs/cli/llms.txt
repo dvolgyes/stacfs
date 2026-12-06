@@ -182,9 +182,10 @@ The `access` file of an asset tells the strategy, once the first read or size re
   Every file reports this block size as `st_blksize` (`stat -c %o` prints 262144), so a read of a whole block wastes no bytes.
   Repeated small reads of the same region send no new request.
 - Each open file handle gets data fetched ahead in the background when it reads in sequence.
-  Each read counts only the 256 KiB block in which it starts, and each step must come at most 10 s after the one before.
-  After reads that start in 3 consecutive blocks, a read that ends in the second half of a block starts the fetch of the next block.
-  After 8 consecutive blocks (2 MiB), one request fetches up to 8 MiB ahead, and the next 8 MiB starts while 4 MiB of fetched data is still ahead of the reader.
+  A read continues the sequence when it starts in the 256 KiB block where the previous read ended, or in the next block, at most 10 s later; any other read starts a new sequence.
+  When at least 2 reads in sequence cover 3 blocks, a read that ends in the second half of a block starts the fetch of the next block.
+  When they cover 8 blocks (2 MiB), one request fetches up to 8 MiB ahead, and the next 8 MiB starts while 4 MiB of fetched data is still ahead of the reader.
+  One read alone never starts a background fetch, however large it is.
   `cp`, `cat`, and `shutil.copyfile` therefore run near the network bandwidth.
 - A reader slower than about 25 KB/s gets no background fetch.
   Background fetches never delay a read that waits, and unread prefetched blocks use at most a quarter of the block cache.

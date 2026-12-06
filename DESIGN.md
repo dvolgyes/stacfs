@@ -851,14 +851,15 @@ Over a link with a long round trip, a copy is then bound by latency, not by band
 stacfs therefore fetches ahead in the background for sequential reads of each open file handle (`stacfs/data/prefetch.py`).
 A read itself fetches only its own missing blocks, so scattered reads, such as COG header and tile reads, fetch no extra bytes.
 
-- Each read counts only the block in which it starts.
-  Reads of one handle that start in 3 consecutive blocks turn prefetch on.
-  A read across a block border counts once, so data at a border never turns it on alone.
-- Each step comes at most 10 s after the one before; a slower step starts a new count.
+- A read continues the streak of its handle when it starts in the block where the last counted read ended, or in the next block; the streak counts the consecutive blocks that its reads cover.
+  A streak of at least 2 reads that covers 3 blocks turns prefetch on.
+  One read never turns it on, so data at a block border, or one large read, starts nothing.
+  The kernel sends the reads of `cat` and `cp` as 1 MiB reads (measured 2026-12-06); their second read already covers 8 blocks.
+- Each step comes at most 10 s after the one before; a slower step starts a new streak.
   A reader slower than about 25 KB/s (one block in 10 s) therefore gets no prefetch.
-- Repeated reads that start in the same block neither count nor reset; a read that starts in any other block resets.
+- A read inside the block where the last counted read ended neither counts nor resets; a read that starts in any other block starts a new streak.
 - When prefetch is on, a read whose last byte is in the second half of its block starts a background job for the next block, if that block is inside the object and neither cached nor being fetched.
-- From reads that start in 8 consecutive blocks (2 MiB) on, one background request fetches a window of up to 32 blocks (8 MiB) after the last block prefetched for the handle.
+- From a streak that covers 8 blocks (2 MiB) on, one background request fetches a window of up to 32 blocks (8 MiB) after the last block prefetched for the handle.
   The next window starts when fewer than 16 prefetched blocks lie ahead of the read, so the reader never waits for a window that it could have started earlier.
   Blocks that are cached or being fetched are left out; a window spans from its first to its last missing block.
 - Each block of a window goes into the block cache as soon as it is complete, so a read waits for its block, not for the whole window.

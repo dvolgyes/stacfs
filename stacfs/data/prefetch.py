@@ -23,12 +23,13 @@ REFILL = 16
 class Prefetch:
     """Fetches ahead in the background when a file handle reads in sequence.
 
-    Reads of one handle that start in :data:`GATE` consecutive blocks, each
-    at most ten seconds after the one before, turn it on: a read that ends
-    in the second half of its block fetches the next block. From
-    :data:`LONG` consecutive blocks on, one request fetches a window of up
-    to :data:`WINDOW` blocks whenever fewer than :data:`REFILL` prefetched
-    blocks lie ahead. Blocks that are cached or being fetched are skipped,
+    Two or more reads of one handle, each starting in the block where the
+    one before ended or in the next block, at most ten seconds later, form
+    a streak. A streak that covers :data:`GATE` consecutive blocks turns it
+    on: a read that ends in the second half of its block fetches the next
+    block. From :data:`LONG` covered blocks on, one request fetches a
+    window of up to :data:`WINDOW` blocks whenever fewer than
+    :data:`REFILL` prefetched blocks lie ahead. Blocks that are cached or being fetched are skipped,
     and prefetched blocks that no read has used yet take at most a quarter
     of the block cache.
 
@@ -92,9 +93,13 @@ class Prefetch:
         self._ledger.seen(url, range(first, tip // BLOCK + 1))
         if self._run is None or handle is None:
             return
-        last = self._streaks.find(handle)
+        found = self._streaks.find(handle)
         now = self._clock()
-        streak = last[0].step(first, now) if last else Streak(first, 1, now)
+        streak = (
+            found[0].step(first, tip // BLOCK, now)
+            if found
+            else Streak.start(first, tip // BLOCK, now)
+        )
         holds = self._blocks.memo.holds
         keys = self._ledger.reserve(
             [
@@ -137,6 +142,8 @@ class Prefetch:
 
 def _wanted(streak: Streak, tip: int, blocks: int) -> range:
     following = tip // BLOCK + 1
+    if streak.reads < 2:
+        return range(0)
     if streak.count >= LONG:
         start = max(following, streak.edge)
         if start - following >= REFILL:

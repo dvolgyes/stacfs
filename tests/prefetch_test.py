@@ -364,3 +364,31 @@ def test_a_closed_file_finishes_a_window_with_at_most_one_mib_left(
     store.reads.clear()
     sequence(r, range(76, 80), handle=2)
     assert not store.reads
+
+
+def test_one_mib_reads_start_a_window_at_the_second_read(tmp_path: Path) -> None:
+    store = Store()
+    r = reader(tmp_path, store)
+    r.opened(1, URL)
+    r.read(URL, 0, 4 * BLOCK, len(DATA), handle=1)
+    assert not store.ahead
+    r.read(URL, 4 * BLOCK, 4 * BLOCK, len(DATA), handle=1)
+    assert store.ahead == [Window(8 * BLOCK, 40 * BLOCK)]
+
+
+def test_one_read_of_many_blocks_starts_nothing(tmp_path: Path) -> None:
+    store = Store()
+    r = reader(tmp_path, store)
+    r.opened(1, URL)
+    r.read(URL, 0, 12 * BLOCK, len(DATA), handle=1)
+    assert not store.ahead
+
+
+def test_a_read_that_starts_in_the_last_block_read_continues(tmp_path: Path) -> None:
+    store = Store()
+    r = reader(tmp_path, store)
+    r.read(URL, 2 * BLOCK, BLOCK + 4096, len(DATA), handle=1)
+    r.read(URL, 3 * BLOCK + 4096, BLOCK - 8192, len(DATA), handle=1)
+    assert not store.ahead
+    tail(r, 4)
+    assert store.ahead == [Window(5 * BLOCK, 6 * BLOCK)]

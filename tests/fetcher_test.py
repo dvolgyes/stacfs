@@ -14,6 +14,7 @@ from stacfs.auth.signed import Signed
 from stacfs.config.net import Net
 from stacfs.errors import StacError
 from stacfs.net.fetcher import Fetcher
+from stacfs.net.measure import Measure
 from stacfs.net.window import Window
 
 Handler = Callable[[httpx2.Request], httpx2.Response]
@@ -274,7 +275,7 @@ def test_read_selects_spool(handler: Handler) -> None:
 
 def test_size_from_head_then_from_range() -> None:
     f, _ = fetcher(reply(200, headers={"content-length": "123"}))
-    assert f.size(f"{A}/x") == 123
+    assert f.size(f"{A}/x") == Measure(123)
 
     def no_head(req: httpx2.Request) -> httpx2.Response:
         if req.method == "HEAD":
@@ -284,14 +285,44 @@ def test_size_from_head_then_from_range() -> None:
         )
 
     f, _ = fetcher(no_head)
-    assert f.size(f"{A}/x") == 77
+    assert f.size(f"{A}/x") == Measure(77)
     f, _ = fetcher(reply(404))
     assert error(lambda: f.size(f"{A}/x")).code == ENOENT
 
 
+def unranged(plain: int, ranged: int = 502) -> Handler:
+    def handle(req: httpx2.Request) -> httpx2.Response:
+        if req.method == "HEAD":
+            return httpx2.Response(405)
+        if "range" in req.headers:
+            return httpx2.Response(ranged)
+        return httpx2.Response(plain, content=b"x" * 500)
+
+    return handle
+
+
+def test_a_failed_range_probe_falls_back_to_a_plain_get() -> None:
+    f, server = fetcher(unranged(200))
+    assert f.size(f"{A}/x") == Measure(500, ranged=False)
+    assert "range" not in server.seen[-1].headers
+
+
+@pytest.mark.parametrize(
+    ("plain", "ranged", "code", "plain_sent"),
+    [(503, 502, EIO, True), (200, 403, EACCES, False)],
+)
+def test_no_fallback_without_a_working_plain_get(
+    plain: int, ranged: int, code: int, plain_sent: bool
+) -> None:
+    f, server = fetcher(unranged(plain, ranged))
+    assert error(lambda: f.size(f"{A}/x")).code == code
+    gets = [r for r in server.seen if r.method == "GET"]
+    assert any("range" not in r.headers for r in gets) == plain_sent
+
+
 def test_size_zero_is_unknown() -> None:
     f, _ = fetcher(reply(200, headers={"content-length": "0"}))
-    assert f.size(f"{A}/x") is None
+    assert f.size(f"{A}/x") == Measure(None)
 
 
 def test_download_and_limit() -> None:
@@ -371,7 +402,7 @@ def test_storage_credentials_relay_to_fsspec() -> None:
     f, server = fetcher(reply(500), (Credential("memory://relay/", Storage({})),))
     assert f.json("memory://relay/doc.json") == {"a": 1}
     assert f.read("memory://relay/data.bin", Window(2, 5)) == b"234"
-    assert f.size("memory://relay/data.bin") == 10
+    assert f.size("memory://relay/data.bin") == Measure(10)
     sink = io.BytesIO()
     assert f.download("memory://relay/data.bin", sink.write, 10) == 10
     assert (

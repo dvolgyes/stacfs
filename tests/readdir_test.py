@@ -16,6 +16,7 @@ from stacfs.backends.page import Page
 from stacfs.config.lifetimes import Lifetimes
 from stacfs.fs.stacfs import Stacfs
 from stacfs.invalid import Invalid
+from stacfs.net.measure import Measure
 from stacfs.net.window import Window
 from stacfs.nodes.folder import Folder
 from stacfs.nodes.mount import Mount
@@ -75,7 +76,7 @@ class Counted(Remote):
         self.calls += 1
         return super().read(url, window)
 
-    def size(self, url: str) -> int | None:
+    def size(self, url: str) -> Measure:
         self.calls += 1
         return super().size(url)
 

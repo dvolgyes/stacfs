@@ -16,6 +16,7 @@ from stacfs.net.address import public
 from stacfs.net.bare import bare
 from stacfs.net.fetcher import Fetcher
 from stacfs.net.guard import Guard
+from stacfs.net.measure import Measure
 from stacfs.net.redact import redact
 from stacfs.net.retry import wait
 from stacfs.net.transport import Guarded
@@ -107,7 +108,7 @@ def test_sizes_reuse_one_connection(keepalive: Counted) -> None:
     url = f"http://127.0.0.1:{keepalive.server_address[1]}/a.tif"
     with httpx2.Client(transport=Guarded(Guard(frozenset({"127.0.0.1"})))) as client:
         fetcher = Fetcher(client, (), Net())
-        assert [fetcher.size(url) for _ in range(3)] == [1000] * 3
+        assert [fetcher.size(url) for _ in range(3)] == [Measure(1000)] * 3
     assert keepalive.connections == 1
 
 

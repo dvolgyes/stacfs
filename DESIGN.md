@@ -825,8 +825,9 @@ All observed range-capable providers answer 206 also without `Accept-Ranges` (sw
 `st_size` of an asset data file comes from, in order:
 
 1. the asset's `file:size`,
-2. one cached HEAD request (single-flight per URL),
-3. the spool, for objects without `Content-Length` and below `max_spool_bytes`.
+2. one cached HEAD request (single-flight per URL); when it states no size, a one-byte range read,
+3. when the range read fails with a 5xx status, a plain GET whose stream closes after the headers; reads of that object then go through the spool,
+4. the spool, for objects without `Content-Length` and below `max_spool_bytes`.
 
 If none succeeds, `getattr` fails with `EIO`.
 An object that does not exist (HTTP 404 or 410) gives `ENOENT`.
@@ -1154,7 +1155,7 @@ A refused URL fails the dependent operation with `EACCES`, and the reason goes t
 
 - `json(url, payload=None)`: a JSON object, by GET or by POST of `payload`, within `json_bytes`.
 - `read(url, window)`: the bytes of a window, or `None` when the object must be spooled (D22).
-- `size(url)`: the object size from HEAD, else from a one-byte range read.
+- `size(url)`: the object size from HEAD, else from a one-byte range read, else from the headers of a plain GET when the range read fails with 5xx (§8.3).
 - `download(url, sink, limit)`: the whole object, written to an open file.
 
 **fsspec is the transport for credentialed object stores.**

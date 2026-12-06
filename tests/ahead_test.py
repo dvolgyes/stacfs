@@ -9,6 +9,7 @@ from hypothesis import strategies as hs
 from stacfs.data.blocks import BLOCK, Blocks
 from stacfs.data.reader import Reader
 from stacfs.data.spool import Spool
+from stacfs.net.measure import Measure
 from stacfs.net.sink import Sink
 from stacfs.net.window import Window
 
@@ -29,8 +30,8 @@ class Store:
         self.windows.append(window)
         return DATA[window.start : window.stop]
 
-    def size(self, url: str) -> int | None:
-        return len(DATA)
+    def size(self, url: str) -> Measure:
+        return Measure(len(DATA))
 
     def download(
         self, url: str, sink: Sink, limit: int, *, window: Window | None = None

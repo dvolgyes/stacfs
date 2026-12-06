@@ -11,6 +11,7 @@ from stacfs.data.blocks import BLOCK, Blocks
 from stacfs.data.reader import Reader
 from stacfs.data.spool import Spool
 from stacfs.errors import StacError
+from stacfs.net.measure import Measure
 from stacfs.net.sink import Sink
 from stacfs.net.window import Window
 
@@ -48,11 +49,11 @@ class Fake:
         time.sleep(self.delay)
         return self.data[window.start : window.stop] if self.ranges else None
 
-    def size(self, url: str) -> int | None:
+    def size(self, url: str) -> Measure:
         self.sizes += 1
         if self.fail is not None:
             raise StacError(self.fail, f"HEAD {url}: failed")
-        return len(self.data) if self.head else None
+        return Measure(len(self.data) if self.head else None, ranged=self.ranges)
 
     def download(
         self, url: str, sink: Sink, limit: int, *, window: Window | None = None
@@ -194,6 +195,15 @@ def test_size_order(tmp_path: Path) -> None:
     fresh = reader(tmp_path, fake)
     assert fresh.size(URL, None) == len(DATA)
     assert fake.downloads == 1
+
+
+def test_a_size_without_ranges_selects_the_spool(tmp_path: Path) -> None:
+    fake = Fake(ranges=False)
+    r = reader(tmp_path, fake)
+    assert r.size(URL, None) == len(DATA)
+    assert r.strategy(URL) == "spool"
+    assert r.read(URL, 5, 10, len(DATA)) == DATA[5:15]
+    assert (fake.reads, fake.downloads) == ([], 1)
 
 
 def test_absence_is_remembered(tmp_path: Path) -> None:

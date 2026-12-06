@@ -2,6 +2,7 @@
 
 from typing import Protocol
 
+from stacfs.net.measure import Measure
 from stacfs.net.sink import Sink
 from stacfs.net.window import Window
 
@@ -13,8 +14,8 @@ class Remote(Protocol):
         """Return the bytes of ``window``, or ``None`` when the server ignores ranges."""
         ...
 
-    def size(self, url: str) -> int | None:
-        """Return the object size, or ``None`` when no reply states it."""
+    def size(self, url: str) -> Measure:
+        """Return the object size, ``None`` when no reply states it, and range support."""
         ...
 
     def download(

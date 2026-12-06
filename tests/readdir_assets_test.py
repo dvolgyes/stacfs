@@ -10,6 +10,7 @@ from hypothesis import strategies as hs
 from stacfs._vendor.mfusepy import FuseOSError
 from stacfs.backends.doc import Doc
 from stacfs.fs.stacfs import Stacfs
+from stacfs.net.measure import Measure
 from stacfs.net.window import Window
 from stacfs.nodes.folder import Folder
 from tests.fakes import TIF, Backend, Remote, make, node
@@ -49,7 +50,7 @@ class Counted(Remote):
         self.calls += 1
         return super().read(url, window)
 
-    def size(self, url: str) -> int | None:
+    def size(self, url: str) -> Measure:
         self.calls += 1
         return super().size(url)
 

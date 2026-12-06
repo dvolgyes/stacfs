@@ -182,7 +182,9 @@ class Reader:
                 return _copy(exc)
             self._failed.put(url, _copy(exc))
             raise
-        return found if found is not None else self._spool.size(url)
+        if not found.ranged:
+            self._access.put(url, "spool")
+        return found.size if found.size is not None else self._spool.size(url)
 
 
 def _copy(exc: StacError) -> StacError:

@@ -21,6 +21,7 @@ from stacfs.net.copy import copy
 from stacfs.net.fail import fail
 from stacfs.net.head import head
 from stacfs.net.hosts import Hosts
+from stacfs.net.measure import Measure
 from stacfs.net.moved import moved
 from stacfs.net.pour import pour
 from stacfs.net.ranged import ranged
@@ -38,6 +39,7 @@ type Json = dict[str, object]
 
 _MOVED = frozenset({301, 302, 303, 307, 308})
 _IDENTITY = "identity"
+_SERVER_ERROR = 500
 
 
 class Fetcher:
@@ -135,23 +137,39 @@ class Fetcher:
             "GET", url, None, headers, lambda r, u: ranged(r, u, window)
         )
 
-    def size(self, url: str) -> int | None:
+    def size(self, url: str) -> Measure:
         """Return the object size from HEAD, else from a one-byte read.
+
+        When the one-byte read fails with a 5xx status, a plain GET states
+        the size in its headers; the stream closes before the body, and the
+        measure says that range reads fail.
 
         Args:
             url: The object URL.
 
         Returns:
-            The size in bytes, or ``None`` when no reply states it.
+            The size, ``None`` when no reply states it, and the range support.
+
+        Raises:
+            StacError: When the requests fail; ``ENOENT`` for 404 and 410.
         """
         store = self._store(url)
         if store is not None:
-            return self._relay.size(url, store)
-        found = self._exchange("HEAD", url, None, {"Accept-Encoding": _IDENTITY}, head)
+            return Measure(self._relay.size(url, store))
+        plain = {"Accept-Encoding": _IDENTITY}
+        found = self._exchange("HEAD", url, None, plain, head)
         if found is not None:
-            return found
-        headers = {"Range": Window(0, 1).header(), "Accept-Encoding": _IDENTITY}
-        return self._exchange("GET", url, None, headers, _loud)
+            return Measure(found)
+        try:
+            return Measure(
+                self._exchange(
+                    "GET", url, None, plain | {"Range": Window(0, 1).header()}, _loud
+                )
+            )
+        except StacError as exc:
+            if exc.status is None or exc.status < _SERVER_ERROR:
+                raise
+        return Measure(self._exchange("GET", url, None, plain, _loud), ranged=False)
 
     def download(
         self, url: str, sink: Sink, limit: int, *, window: Window | None = None

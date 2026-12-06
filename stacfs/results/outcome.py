@@ -1,8 +1,10 @@
 """The result sets behind one query directory (§5.2, §5.5)."""
 
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from errno import EIO
 
+from stacfs.backends.doc import Doc
 from stacfs.backends.page import Matched
 from stacfs.config.search import Search
 from stacfs.errors import StacError
@@ -21,6 +23,7 @@ class Outcome:
     :ivar keep: Most items in the result files.
     :ivar problem: Why the written filter is invalid; such a query sends nothing.
     :ivar columns: Item properties in ``results.tsv`` after the fixed columns.
+    :ivar whole: Returns the full items of hits, for ``results.geojson``.
     """
 
     query: Query
@@ -29,6 +32,7 @@ class Outcome:
     keep: int
     problem: str | None = None
     columns: tuple[str, ...] = Search.columns
+    whole: Callable[[Sequence[Hit]], list[Doc]] = lambda hits: [d for _, d in hits]
 
     @property
     def state(self) -> State:

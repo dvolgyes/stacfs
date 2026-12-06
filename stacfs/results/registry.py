@@ -2,6 +2,7 @@
 
 import time
 from collections.abc import Callable
+from functools import partial
 
 from stacfs.backends.protocol import Backend
 from stacfs.cache.bound import Bound
@@ -10,6 +11,7 @@ from stacfs.config.search import Search
 from stacfs.query.model import Query
 from stacfs.results.cut import Cut
 from stacfs.results.resultset import ResultSet
+from stacfs.results.slim import slim
 
 
 class Results:
@@ -63,4 +65,5 @@ class Results:
 
     def _make(self, backend: Backend, query: Query) -> ResultSet:
         cut = Cut(self.keep(query), query.limit)
-        return ResultSet(backend, query, cut, walk=self.search.walk)
+        search = partial(slim, backend, self.search.columns)
+        return ResultSet(search, query, cut, walk=self.search.walk)

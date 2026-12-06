@@ -82,7 +82,9 @@ class Paged(Backend):
 def walk(
     backend: Paged, *, keep: int = 3, limit: int | None = None, steps: int = 100
 ) -> ResultSet:
-    return ResultSet(backend, QUERY, Cut(keep, limit), walk=steps, clock=lambda: 1e9)
+    return ResultSet(
+        backend.search, QUERY, Cut(keep, limit), walk=steps, clock=lambda: 1e9
+    )
 
 
 def test_advance_keeps_then_slims() -> None:
@@ -191,11 +193,11 @@ def test_invalid_reply_ends_for_good() -> None:
 
 def test_empty_and_conflicting_queries_send_nothing() -> None:
     backend = Paged(3, 2)
-    empty = ResultSet(backend, Query(Bounds(ids=frozenset())), Cut(3), walk=5)
+    empty = ResultSet(backend.search, Query(Bounds(ids=frozenset())), Cut(3), walk=5)
     assert empty.page(1) == Page((), None, 0, "exact")
     assert empty.page(2) is None
     bad = Query(conflicts=("sortby given twice",))
-    broken = ResultSet(backend, bad, Cut(3), walk=5)
+    broken = ResultSet(backend.search, bad, Cut(3), walk=5)
     assert broken.head().failure == Failure(EIO, "sortby given twice")
     assert backend.calls == 0
 

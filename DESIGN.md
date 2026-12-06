@@ -439,7 +439,7 @@ They cover every item below the scope of the query directory: root scope covers 
 | `count.txt` | Matched count as an integer, or `unknown`. |
 | `context.json` | `{"matched", "matched_kind": "exact" \| "estimate" \| "unknown", "returned", "limit", "truncated"}`; `truncated` is `true` when the server has, or may have, items that the result files omit, because of `limit`, `max_result_items`, or the merge of several providers |
 | `results.tsv` | Header row, then one row per item: `rank`, `provider`, `collection`, `id`, `datetime`, then the item properties in `tsv_columns` (default `eo:cloud_cover`, `platform`, `gsd`, `proj:code`; at most 32 distinct printable names of 1 to 256 characters, the same for the whole mount). `proj:code` falls back to `EPSG:<proj:epsg>`, and `gsd` to the finest asset `gsd`. Empty cell when absent. |
-| `results.geojson` | FeatureCollection of the exposed items, hrefs redacted (§8.6). |
+| `results.geojson` | FeatureCollection of the exposed items in full, hrefs redacted (§8.6); items from slim pages are read again (§5.4). |
 
 `results.tsv` carries the server's order.
 `ls` sorts names, so it cannot show rank.
@@ -469,6 +469,16 @@ If the scan stops at that limit, the state is `partial` and `status.json` says h
 
 Item objects from a result set seed the item cache only if the query has no `fields` restriction.
 Partial items must not answer canonical item reads.
+
+**Slim pages.**
+When the server declares the `fields` extension of item search and the query has no `fields` of its own, every result page asks only for what the page directories, `results.tsv`, and the root-scope merge use.
+The page includes `id`, `collection`, `properties.datetime`, the `tsv_columns` properties, `properties.proj:epsg` for the `proj:code` fallback, and each `sortby` key as a property and as a top-level member.
+It includes `assets` only when `gsd` is a column, because the `gsd` fallback reads asset `gsd`; otherwise it excludes `assets`.
+It always excludes `geometry`, `bbox`, and `links`.
+On the Planetary Computer a page of 100 Sentinel-2 items is 23 KB without assets and 1.3 MB with them, against 1.5 MB in full.
+The items of a slim page do not fill the item cache, so an item directory opened from a query directory reads its item.
+`results.geojson` reads the items of a slim provider in full: one `ids` search per collection and 100 items, then one item read for each item that the search does not return.
+`filter.json` and `status.json` show the user's filter, without the added `fields`.
 
 ### 5.5 Root scope
 
@@ -1521,7 +1531,7 @@ class Backend(Protocol):
 `Page` holds the items, the next cursor (or `None`), the count with its kind, and notes for the error log.
 `Invalid` means that the backend cannot evaluate the query.
 A mapped provider is a `Detected` backend, which chooses the API or static backend from the root (§3.1).
-A `Cached` backend in front of each provider holds the object cache (§13); the items of a search page fill it unless the query restricts `fields` (§5.4).
+A `Cached` backend in front of each provider holds the object cache (§13); the items of a search page fill it unless the query restricts `fields`, which includes slim pages (§5.4).
 `Capabilities` lists: STAC API Core, item search, CQL2 filter (which includes `/queryables`), `query` extension, sort, fields, collection items endpoint.
 
 **STAC API backend:**

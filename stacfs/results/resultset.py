@@ -6,8 +6,8 @@ from collections.abc import Callable
 from dataclasses import replace
 from errno import EIO
 
+from stacfs.backends.cursor import Cursor
 from stacfs.backends.page import PAGE_SIZE, Page
-from stacfs.backends.protocol import Backend
 from stacfs.errors import StacError
 from stacfs.invalid import Invalid
 from stacfs.paths.reserved import MAX_PAGE
@@ -17,6 +17,8 @@ from stacfs.results.cut import Cut
 from stacfs.results.failure import Failure
 from stacfs.results.progress import Progress
 
+type Search = Callable[[Query, Cursor | None], Page | Invalid]
+
 
 class ResultSet:
     """The pages of one query on one provider, reached forward through cursors.
@@ -25,7 +27,7 @@ class ResultSet:
     so concurrent readers never fetch a page twice.
 
     :ivar progress: The current snapshot.
-    :ivar _backend: Answers the requests.
+    :ivar _search: Sends the search requests.
     :ivar _query: The effective filter.
     :ivar _cut: The item bounds.
     :ivar _walk: Most requests of one lookup (``max_page_walk``).
@@ -34,7 +36,7 @@ class ResultSet:
     """
 
     progress: Progress
-    _backend: Backend
+    _search: Search
     _query: Query
     _cut: Cut
     _walk: int
@@ -43,7 +45,7 @@ class ResultSet:
 
     def __init__(
         self,
-        backend: Backend,
+        search: Search,
         query: Query,
         cut: Cut,
         *,
@@ -53,14 +55,14 @@ class ResultSet:
         """Create a result set; no request is sent before the first lookup.
 
         Args:
-            backend: Answers the requests.
+            search: Sends the search requests.
             query: The effective filter.
             cut: The item bounds.
             walk: Most requests of one lookup.
             clock: Seconds since the epoch.
         """
         self.progress = Progress()
-        self._backend = backend
+        self._search = search
         self._query = query
         self._cut = cut
         self._walk = walk
@@ -157,7 +159,7 @@ class ResultSet:
             )
         cursor = current.pages[-1].cursor if current.pages else None
         try:
-            found = self._backend.search(self._query, cursor)
+            found = self._search(self._query, cursor)
         except StacError as error:
             return replace(
                 current, failure=Failure(error.code, error.message, error.status)

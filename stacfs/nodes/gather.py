@@ -2,12 +2,14 @@
 
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 
 from stacfs.nodes.mount import Mount
 from stacfs.query.model import Query
 from stacfs.results.outcome import Outcome
 from stacfs.results.progress import Progress
 from stacfs.results.resultset import ResultSet
+from stacfs.results.whole import whole
 
 _WORKERS = 8
 
@@ -47,4 +49,5 @@ def gather(
         tuple(zip(names, found, strict=True)),
         results.keep(query),
         columns=results.search.columns,
+        whole=partial(whole, {n: mount.sources[n].backend for n in names}, query),
     )

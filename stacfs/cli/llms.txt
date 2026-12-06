@@ -356,9 +356,11 @@ A query directory (not a view) also holds these files, which cover every item be
 | `count.txt` | the number of matches, or `unknown` when the server does not say |
 | `context.json` | `matched`, `matched_kind` (`exact`, `estimate`, `unknown`), `returned`, `limit`, and `truncated` (whether items exist beyond the result files) |
 | `results.tsv` | a header row, then one row per item in the server's order: `rank`, `provider`, `collection`, `id`, `datetime`, then the properties in `tsv_columns` (see "This mount"); an absent value is an empty cell |
-| `results.geojson` | the items as a GeoJSON FeatureCollection, hrefs redacted |
+| `results.geojson` | the items in full as a GeoJSON FeatureCollection, hrefs redacted |
 
 - `results.tsv` is the fastest overview: one read gives IDs, dates, and cloud cover in rank order.
+  On servers with the STAC `fields` extension, such as the Planetary Computer and Earth Search, result pages carry only the fields that `results.tsv` and the page directories use.
+  `results.geojson` then reads the full items again, about one request per 100 items, and the first open of each item directory reads its item.
   `ls` sorts names and cannot show rank.
 - In `results.tsv`, `proj:code` falls back to `EPSG:{proj:epsg}`, and `gsd` falls back to the finest asset `gsd`.
 - The search runs at the first read of `count.txt`, `context.json`, or `results.*`, or at the first listing of a collection-scope query.

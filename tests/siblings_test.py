@@ -4,7 +4,7 @@ import threading
 import time
 from collections.abc import Iterable
 from contextlib import closing
-from errno import EIO
+from errno import EACCES, EIO
 from pathlib import Path
 
 import pytest
@@ -15,6 +15,8 @@ from stacfs.data.reader import Reader
 from stacfs.data.spool import Spool
 from stacfs.errors import StacError
 from stacfs.net.measure import Measure
+from stacfs.net.sink import Sink
+from stacfs.net.window import Window
 from stacfs.nodes.payload import Payload
 from tests.fakes import Backend, Remote, ls, make, node, using
 
@@ -48,6 +50,32 @@ class Store(Remote):
         if url in self.failing:
             raise StacError(EIO, f"HEAD {url}: failed")
         return Measure(len(url))
+
+
+class Lister(Store):
+    """A store whose object listings give ``replies``; any other listing is refused."""
+
+    replies: dict[str, bytes]
+    listed: list[str]
+
+    def __init__(self, replies: dict[str, bytes]) -> None:
+        super().__init__(1)
+        self.replies = replies
+        self.listed = []
+
+    def download(
+        self,
+        url: str,
+        sink: Sink,
+        limit: int,
+        *,
+        window: Window | None = None,
+        background: bool = False,
+    ) -> int:
+        self.listed.append(url)
+        if url not in self.replies:
+            raise StacError(EACCES, f"GET {url}: HTTP 403")
+        return sink(self.replies[url])
 
 
 class Many(Backend):
@@ -130,3 +158,47 @@ def test_one_data_file_sends_one_size_request(tmp_path: Path, path: str) -> None
     assert isinstance(other, Payload)
     assert other.size == len(B)
     assert sorted(store.asked) == [A, B]
+
+
+AZ = "https://acct.blob.core.windows.net/cont"
+W, X, Y, Z = (f"{AZ}/p/{n}.tif" for n in "wxyz")
+LIST = f"{AZ}?restype=container&comp=list&maxresults=1000&prefix=p/"
+
+
+def blobs(**found: int) -> bytes:
+    """A List Blobs reply that names ``p/{name}.tif`` with each size."""
+    items = "".join(
+        f"<Blob><Name>p/{n}.tif</Name><Properties>"
+        f"<Content-Length>{v}</Content-Length></Properties></Blob>"
+        for n, v in found.items()
+    )
+    return f"<EnumerationResults><Blobs>{items}</Blobs></EnumerationResults>".encode()
+
+
+def test_a_second_sibling_lists_the_rest_in_one_request(tmp_path: Path) -> None:
+    now = [0.0]
+    store = Lister({LIST: blobs(w=1, x=2, y=3)})
+    with closing(reader(tmp_path, store, now)) as r:
+        assert r.size(W, None, siblings=lambda: [X, Y, Z]) == len(W)
+        now[0] = 4.0
+        assert r.size(X, None, siblings=lambda: [W, Y, Z]) == 2
+        assert r.size(Y, None) == 3
+        assert r.size(Z, None) == len(Z)
+    assert (sorted(store.asked), store.listed) == ([W, Z], [LIST])
+
+
+def test_a_refused_listing_falls_back_to_head_and_is_not_repeated(
+    tmp_path: Path,
+) -> None:
+    now = [0.0]
+    store = Lister({})
+    other = [f"{AZ}/q/{n}.tif" for n in "abc"]
+    with closing(reader(tmp_path, store, now)) as r:
+        assert r.size(W, None, siblings=lambda: [X, Y]) == len(W)
+        assert r.size(X, None, siblings=lambda: [W, Y]) == len(X)
+        assert r.size(Y, None) == len(Y)
+        assert r.size(other[0], None, siblings=lambda: other[1:]) == len(other[0])
+        assert r.size(other[1], None, siblings=lambda: other) == len(other[1])
+        assert r.size(other[2], None) == len(other[2])
+    assert sorted(store.asked) == sorted([W, X, Y, *other])
+    assert store.listed == [LIST]

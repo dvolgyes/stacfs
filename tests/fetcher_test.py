@@ -363,6 +363,13 @@ def test_anonymous_s3_uses_the_bucket_region() -> None:
     assert [r.method for r in server.seen].count("HEAD") == 2
 
 
+def test_an_s3_listing_keeps_its_query() -> None:
+    f, _ = fetcher(s3)
+    assert f.json("s3://deafrica-stac/?list-type=2&prefix=a%20b/") == {
+        "url": "https://deafrica-stac.s3.af-south-1.amazonaws.com/?list-type=2&prefix=a%20b/"
+    }
+
+
 @pytest.mark.parametrize("url", ["s3://Bad_Bucket/x", "s3://a..b/x", "gs://-x/y"])
 def test_invalid_buckets(url: str) -> None:
     f, _ = fetcher(s3)

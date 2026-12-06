@@ -174,7 +174,8 @@ The `access` file of an asset tells the strategy, once the first read or size re
 
 - `ls -l` of an item shows a declared or known size without a request; a file whose size is unknown is looked up when `ls -l` asks for it.
 - One `stat` of a data file sends one size request.
-- A size request of a second data file of the same item within 5 s also measures the other data files of that item in the background, so `ls -l` of an item waits about two round trips, not one per file.
+- A size request of a second data file of the same item within 5 s also measures the other data files of that item, so `ls -l` of an item waits about two round trips, not one per file.
+  On Azure Blob and S3 stores that allow listing, such as the Planetary Computer and Earth Search, one object listing of the item's directory gives these sizes; other files, and stores that refuse the listing, get a HEAD request each in the background.
 - A file whose size cannot be found fails `stat` with `EIO`; an object that does not exist (HTTP 404 or 410) gives `ENOENT`.
 - A data file never reports size 0.
 

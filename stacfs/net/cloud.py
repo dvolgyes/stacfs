@@ -39,7 +39,8 @@ class Cloud:
     def https(self, url: str) -> str:
         """Return the HTTPS URL of an object-store URL; other URLs unchanged.
 
-        A URL that does not parse is returned unchanged; the request refuses it.
+        The query is kept, for object listings. A URL that does not parse is
+        returned unchanged; the request refuses it.
 
         Args:
             url: The URL.
@@ -58,6 +59,8 @@ class Cloud:
             parts.netloc,
             quote(parts.path.lstrip("/"), safe="/-_.~!$&'()*+,;=:@"),
         )
+        if parts.query:
+            key = f"{key}?{parts.query}"
         match parts.scheme:
             case "s3" if _BUCKET.fullmatch(bucket) and ".." not in bucket:
                 region = self._regions.get(bucket, lambda: self._region(bucket))

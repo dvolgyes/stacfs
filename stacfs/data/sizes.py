@@ -8,27 +8,27 @@ from errno import ENOENT
 from stacfs.cache.bound import Bound
 from stacfs.cache.memo import Memo
 from stacfs.data.remote import Remote
+from stacfs.data.siblings import Siblings
 from stacfs.data.spool import Spool
 from stacfs.errors import StacError
-
-NEAR = 5.0
 
 
 class Sizes:
     """Object sizes from ``file:size``, a request, or the spool.
 
-    A size request of an object marks its siblings for :data:`NEAR`
-    seconds. A size request of a marked object also measures its other
-    siblings in the background, so that a walk of a directory waits for
-    about two round trips, not for one per entry, while one ``stat`` sends
-    one request. A later lookup of a sibling joins its request.
+    A size request of an object marks its siblings (:class:`Siblings`). A
+    size request of a marked object also measures its other siblings: one
+    object listing gives the sizes it can, and the rest are measured in the
+    background, so that a walk of a directory waits for about two round
+    trips, not for one per entry, while one ``stat`` sends one request. A
+    later lookup of a sibling joins its request.
 
     :ivar _remote: Sends the size requests.
     :ivar _spool: Measures an object when no reply states its size.
     :ivar _unranged: Receives the URL of an object without range support.
     :ivar _held: URL to its size, or to the error that said it does not exist.
     :ivar _failed: URL to the other error of its last size request.
-    :ivar _near: The marked siblings.
+    :ivar _siblings: The marked siblings, and their object listings.
     :ivar _pool: Measures siblings in the background.
     """
 
@@ -37,7 +37,7 @@ class Sizes:
     _unranged: Callable[[str], None]
     _held: Memo[str, int | StacError]
     _failed: Memo[str, StacError]
-    _near: Memo[str, bool]
+    _siblings: Siblings
     _pool: ThreadPoolExecutor
 
     def __init__(
@@ -67,7 +67,7 @@ class Sizes:
         self._unranged = unranged
         self._held = Memo(Bound(ttl=ttl, items=65536), clock=clock)
         self._failed = Memo(Bound(ttl=failed, items=4096), clock=clock)
-        self._near = Memo(Bound(ttl=NEAR, items=4096), clock=clock)
+        self._siblings = Siblings(remote, ttl=ttl, clock=clock)
         self._pool = ThreadPoolExecutor(workers, thread_name_prefix="stacfs-size")
 
     def size(
@@ -124,15 +124,20 @@ class Sizes:
         self._pool.shutdown(wait=False, cancel_futures=True)
 
     def _load(self, url: str, siblings: Callable[[], Iterable[str]]) -> int | StacError:
-        batch = self._near.find(url) is not None
-        for other in dict.fromkeys(siblings()):
-            if other == url or self._held.find(other) or self._failed.find(other):
-                continue
-            if batch:
-                _ = self._pool.submit(self.size, other, None)
+        others = tuple(o for o in dict.fromkeys(siblings()) if o != url)
+        unknown = [
+            o for o in others if not self._held.find(o) and not self._failed.find(o)
+        ]
+        if not self._siblings.marked(url):
+            self._siblings.mark(unknown)
+            return self._measure(url)
+        found = self._siblings.sizes((url, *others))
+        for other in unknown:
+            if other in found:
+                self._held.put(other, found[other])
             else:
-                self._near.put(other, True)
-        return self._measure(url)
+                _ = self._pool.submit(self.size, other, None)
+        return found[url] if url in found else self._measure(url)
 
     def _measure(self, url: str) -> int | StacError:
         failed = self._failed.find(url)

@@ -839,7 +839,13 @@ An object that does not exist (HTTP 404 or 410) gives `ENOENT`.
 The size cache keeps the absence, so that a walk does not ask the server again for each lookup.
 Another failure is kept for `failure_ttl_seconds` (default 60), so that one `ls -l` sends at most one failing request per object, and a temporary failure ends soon.
 A size request of a data file marks the other data files of the same item for 5 s.
-A size request of a marked file also measures, in the background, the other data files of the item whose size is not known.
+A size request of a marked file also measures the other data files of the item whose size is not known.
+For files in an Azure Blob container or an S3 bucket, it first sends one object listing (List Blobs, or ListObjectsV2) of the deepest directory that holds at least two of the files, through the same signing, gate, and transport as a read.
+The listing gives at most 1000 objects in a reply of at most 2 MiB; the reply is untrusted XML, parsed without a DTD, and only the sizes of the item's own file names are used.
+An object that a listing gives is treated as ranged, because both stores serve ranges.
+A file that no listing names, such as one beyond the first 1000 objects, gets a HEAD request in the background.
+A listing that fails (refused, not XML, too large) is not sent again to its container or bucket for `item_ttl_seconds`, the lifetime of a size, and its files get HEAD requests.
+Concurrent size requests of the item's files join one listing.
 So one `stat`, or a GDAL open of one file, sends one request, and the batch starts only when a second file of the item is asked for.
 These requests run at most `max_connections_per_host` at once, and the per-host limit still applies to each.
 A lookup of a sibling while its request runs waits for that request, so `ls -l` of an item waits for about two round trips, not one per file.

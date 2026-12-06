@@ -209,13 +209,25 @@ def test_absence_is_remembered(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("code", [EIO, EACCES])
-def test_other_failures_are_asked_again(tmp_path: Path, code: int) -> None:
+def test_other_failures_are_remembered_briefly(tmp_path: Path, code: int) -> None:
     fake = Fake()
     fake.fail = code
-    r = reader(tmp_path, fake)
-    for _ in range(2):
-        with pytest.raises(StacError):
+    now = [0.0]
+    r = Reader(
+        fake,
+        Blocks.sized(1 << 20),
+        Spool(tmp_path, fake, size=1 << 20, largest=len(DATA)),
+        ttl=3600.0,
+        failed=60.0,
+        clock=lambda: now[0],
+    )
+    for _ in range(3):
+        with pytest.raises(StacError) as caught:
             r.size(URL, None)
-    assert fake.sizes == 2
+        assert caught.value.code == code
+    assert fake.sizes == 1
+    assert r.known(URL, None) is None
     fake.fail = None
+    now[0] = 61.0
     assert r.size(URL, None) == len(DATA)
+    assert fake.sizes == 2

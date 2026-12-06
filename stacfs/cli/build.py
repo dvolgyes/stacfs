@@ -85,6 +85,7 @@ def build(plan: Plan, work: Path, stack: ExitStack) -> Stacfs:
         Blocks.sized(cache.blocks),
         Spool(work / "spool", fetcher, size=cache.spool, largest=cache.largest),
         ttl=lifetimes.item,
+        failed=lifetimes.failure,
     )
     results = Results(config.limits.search, ttl=lifetimes.result)
     mount = Mount(

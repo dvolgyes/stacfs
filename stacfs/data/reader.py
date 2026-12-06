@@ -1,5 +1,7 @@
 """Reads of asset data files: size, strategy, bytes (§8.2, §8.3)."""
 
+import time
+from collections.abc import Callable
 from errno import ENOENT
 from typing import Literal
 
@@ -28,6 +30,7 @@ class Reader:
     :ivar _spool: The disk spool.
     :ivar _sizes: URL to the size from the server or the spool, or to the
         error that said the object does not exist.
+    :ivar _failed: URL to the other error of its last size request.
     :ivar _access: URL to its strategy.
     :ivar _streams: URL to the window of its last read, for read-ahead.
     """
@@ -36,11 +39,19 @@ class Reader:
     _blocks: Blocks
     _spool: Spool
     _sizes: Memo[str, int | StacError]
+    _failed: Memo[str, StacError]
     _access: Memo[str, Access]
     _streams: Memo[str, Stream]
 
     def __init__(
-        self, remote: Remote, blocks: Blocks, spool: Spool, *, ttl: float
+        self,
+        remote: Remote,
+        blocks: Blocks,
+        spool: Spool,
+        *,
+        ttl: float,
+        failed: float = 60.0,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """Create a reader.
 
@@ -49,19 +60,24 @@ class Reader:
             blocks: The block cache.
             spool: The disk spool.
             ttl: Seconds a size or a strategy stays known.
+            failed: Seconds a failed size request other than ``ENOENT``
+                stays known.
+            clock: Monotonic seconds, for the lifetimes.
         """
         self._remote = remote
         self._blocks = blocks
         self._spool = spool
-        self._sizes = Memo(Bound(ttl=ttl, items=65536))
-        self._access = Memo(Bound(ttl=ttl, items=65536))
-        self._streams = Memo(Bound(ttl=ttl, items=1024))
+        self._sizes = Memo(Bound(ttl=ttl, items=65536), clock=clock)
+        self._failed = Memo(Bound(ttl=failed, items=4096), clock=clock)
+        self._access = Memo(Bound(ttl=ttl, items=65536), clock=clock)
+        self._streams = Memo(Bound(ttl=ttl, items=1024), clock=clock)
 
     def size(self, url: str, declared: object) -> int:
         """Return the object size: ``file:size``, else HEAD, else the spool.
 
-        An object that does not exist stays absent for the size TTL, so
-        each later lookup of it sends no request.
+        An object that does not exist stays absent for the size TTL, and
+        another failure stays for the failure TTL, so each later lookup of
+        it in that time sends no request.
 
         Args:
             url: The object URL.
@@ -156,10 +172,18 @@ class Reader:
         return self._spool.read(url, window)
 
     def _measure(self, url: str) -> int | StacError:
+        failed = self._failed.find(url)
+        if failed is not None:
+            raise _copy(failed[0])
         try:
             found = self._remote.size(url)
         except StacError as exc:
-            if exc.code != ENOENT:
-                raise
-            return StacError(exc.code, exc.message, status=exc.status)
+            if exc.code == ENOENT:
+                return _copy(exc)
+            self._failed.put(url, _copy(exc))
+            raise
         return found if found is not None else self._spool.size(url)
+
+
+def _copy(exc: StacError) -> StacError:
+    return StacError(exc.code, exc.message, status=exc.status)

@@ -39,7 +39,7 @@ def test_settings() -> None:
     cfg = ok(
         "max_json_bytes: 1000\nmax_retries: 0\ntimeout_seconds: 5\n"
         "item_ttl_seconds: 10\nmax_listed_pages: 9999\nblock_cache_bytes: 65536\n"
-        "zip_idle_seconds: 60\nstatic_scan_limit: 7"
+        "zip_idle_seconds: 60\nstatic_scan_limit: 7\nfailure_ttl_seconds: 5"
     )
     assert (cfg.net.json_bytes, cfg.net.retries, cfg.net.timeout) == (1000, 0, 5.0)
     assert isinstance(cfg.net.timeout, float)
@@ -50,6 +50,7 @@ def test_settings() -> None:
     assert limits.cache.blocks == 65536
     assert limits.zips.idle == 60.0
     assert limits.lifetimes.meta == 300.0
+    assert limits.lifetimes.failure == 5.0
 
 
 @pytest.mark.parametrize(

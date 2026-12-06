@@ -831,7 +831,7 @@ All observed range-capable providers answer 206 also without `Accept-Ranges` (sw
 If none succeeds, `getattr` fails with `EIO`.
 An object that does not exist (HTTP 404 or 410) gives `ENOENT`.
 The size cache keeps the absence, so that a walk does not ask the server again for each lookup.
-Other failures are not kept.
+Another failure is kept for `failure_ttl_seconds` (default 60), so that one `ls -l` sends at most one failing request per object, and a temporary failure ends soon.
 stacfs never reports size 0 for a real object, because GDAL then treats the file as empty.
 
 ### 8.4 Read coalescing
@@ -1357,7 +1357,7 @@ Result sets report reasons in `status.json` (D11).
 | Projection cache | Identity of a cached object, its directory kind, and the names taken by data files | The projected files of the object (§7); the entry keeps the object, so the identity cannot be reused | 16 MiB of projected bytes per provider, LRU |
 | Result-set cache | `(scope, query key)` | `ResultSet` | `result_ttl_seconds` (300), count-bounded LRU |
 | Block cache | `(url, block index)` | 64 KiB block | `block_cache_bytes` (128 MiB) LRU |
-| Size cache | `url` | Content length and range support, or the absence of the object (HTTP 404 or 410) | Long TTL |
+| Size cache | `url` | Content length and range support, or the absence of the object (HTTP 404 or 410) | `item_ttl_seconds` (3600); another failure `failure_ttl_seconds` (60) |
 | Spool | `url` | Full object on disk | `spool_bytes` total, LRU, under the cache directory of the mount |
 | Zip member attributes | `(url, total size)` | Central directory of a zip (§8.7) | Catalog TTL |
 | Zip cache | `(url, total size, member index)` | Extracted, checked member on disk | `max_zip_products` (3) zips, `zip_cache_bytes` (8 GiB), `zip_idle_seconds` (1800), LRU by zip, under the cache directory of the mount (§8.7) |
@@ -1496,7 +1496,7 @@ Each one is a candidate for a change of the code or of the text.
 - `queryables.json` (§6) is tested against fake servers only.
 - The CDSE `$value` download with the bearer token, and a Nodes listing without a token (D32), have no automated test; the product tree was observed against the live service.
 - The CDSE product tree uses its own fetcher without credentials; its per-host concurrency limit is counted apart from the main fetcher.
-- A data object that answers 404 or 410 stays absent for the size lifetime (`item_ttl_seconds`, default 3600 s).
+- A data object that answers 404 or 410 stays absent for the size lifetime (`item_ttl_seconds`, default 3600 s); another size failure is kept for `failure_ttl_seconds` (default 60 s).
 - The zip cache concurrency (§8.7) is model-checked in `docs/tla/ZipCache.tla` with small bounds: 2 or 3 readers, 2 zips, 1 or 2 members.
   Idle drops are covered only by random simulation.
   The model found two defects, now fixed: a byte reservation leak when a `.part` file cannot be created, and a lost wakeup when an open drops an idle zip.

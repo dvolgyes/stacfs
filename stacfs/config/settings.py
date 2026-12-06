@@ -28,6 +28,7 @@ LIFETIMES = MappingProxyType(
         "meta_ttl_seconds": "meta",
         "result_ttl_seconds": "result",
         "token_refresh_margin_seconds": "margin",
+        "failure_ttl_seconds": "failure",
     }
 )
 SEARCH = MappingProxyType(

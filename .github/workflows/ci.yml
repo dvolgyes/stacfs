@@ -1,0 +1,52 @@
+---
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          enable-cache: false
+      - name: Install FUSE
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fuse3
+      - name: Test
+        run: uv run --locked pytest tests -n auto -p no:cacheprovider
+
+  hooks:
+    name: Hooks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          enable-cache: false
+      - name: Install FUSE
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fuse3
+      - name: Install the project
+        run: uv sync --locked
+      - name: Run the hooks
+        env:
+          SKIP: deptry
+        run: uvx --with pre-commit-uv==4.4.3 pre-commit@4.7.0 run --all-files --show-diff-on-failure

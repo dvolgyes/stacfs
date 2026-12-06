@@ -35,12 +35,6 @@ class Handles[T]:
         with self._lock:
             return self._open.get(fh)
 
-    def set(self, fh: int, state: T) -> None:
-        """Replace the state of the open handle ``fh``."""
-        with self._lock:
-            if fh in self._open:
-                self._open[fh] = state
-
     def states(self) -> list[T]:
         """Return the states of all open handles."""
         with self._lock:

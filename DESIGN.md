@@ -875,8 +875,18 @@ A read itself fetches only its own missing blocks, so scattered reads, such as C
 - Four `stacfs-ahead` workers run the jobs; unmount drops the waiting jobs.
 - A prefetch waits for a host slot (§9.4) while a normal request waits for one, so it never delays a read that a caller waits for.
 
-Measured on Earth Search (`red.tif`, 21.8 MB, from Europe to `us-west-2`): `cp` took 9.4 s without read-ahead and 3.1 s with it; `curl` took 2.5 s.
-A 512×512 window read with rasterio sent the same 6 requests with and without read-ahead.
+Measured on 2026-12-06 on Planetary Computer (`sentinel-2-l2a` `B04.tif`, 179.6 MB, from Europe), median of 5 runs with an empty cache, against the version before 256 KiB blocks and background prefetch:
+
+| Read | Before | Now | `curl` |
+| -- | -- | -- | -- |
+| `cat` of the whole file | 5.55 s, 24 requests | 5.29 s, 27 requests | 5.05 s, 1 request |
+| rasterio, whole band | 8.50 s, 22 requests | 5.80 s, 25 requests | — |
+| rasterio, one 512×512 window | 1.24 s, 5.0 MB | 1.10 s, 10.7 MB | — |
+| 512 reads of 4 KiB in 1 MiB | 0.48 s, 2.9 MB | 0.40 s, 1.6 MB | — |
+
+The link gives about 36 MB/s to one `curl`, and 2, 4, or 8 parallel ranged `curl` processes get no more, so parallel windows cannot make a large read faster.
+During `cat`, the windows move data at the link rate; the difference to `curl` is the start, where the first reads wait for their own requests before a streak starts the windows.
+The daemon used 1.25 s of CPU time for the 5 s `cat`.
 
 ### 8.5 VRT files (D2, option 2)
 

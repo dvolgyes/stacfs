@@ -1,10 +1,25 @@
 [project]
 name = "stacfs"
 version = "0.1.0"
-description = "Add your description here"
+description = "Mount STAC catalogs and APIs as a read-only FUSE filesystem"
 readme = "README.md"
 requires-python = ">=3.12"
+license = "BSD-3-Clause"
+license-files = ["LICENSE", "stacfs/_vendor/LICENSE.mfusepy"]
 authors = [{ name = "David Völgyes", email = "dvolgyes@deepconv.ai" }]
+keywords = ["filesystem", "fuse", "geospatial", "remote-sensing", "satellite", "stac"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Science/Research",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering :: GIS",
+  "Topic :: System :: Filesystems",
+  "Typing :: Typed",
+]
 dependencies = [
   "click>=8.4.2",
   "fsspec>=2026.9.0",
@@ -14,6 +29,11 @@ dependencies = [
   "python-dotenv>=1.2.4",
   "ruamel-yaml>=0.19.1",
 ]
+
+[project.urls]
+Homepage = "https://github.com/dvolgyes/stacfs"
+Issues = "https://github.com/dvolgyes/stacfs/issues"
+Repository = "https://github.com/dvolgyes/stacfs"
 
 [project.scripts]
 stacfs = "stacfs.cli.main:main"

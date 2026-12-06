@@ -36,10 +36,12 @@ class Net:
     paused: threading.Event | None = None
     pause_at: int = 1
     asked: list[tuple[str, int]] = field(default_factory=list)
+    windows: list[Window] = field(default_factory=list)
     blocked: threading.Event = field(default_factory=threading.Event)
 
     def __call__(self, url: str, sink: Sink, window: Window) -> int:
         self.asked.append((url, window.start))
+        self.windows.append(window)
         if self.fail:
             raise StacError(5, "GET https://x/z.zip: ReadError")
         data = self.zips[url][window.start : self.cut or window.stop]

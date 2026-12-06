@@ -9,6 +9,7 @@ from stacfs.net.bare import bare
 from stacfs.net.content_range import ContentRange
 from stacfs.net.fail import fail
 from stacfs.net.pour import pour
+from stacfs.net.rest import rest
 from stacfs.net.sink import Sink
 from stacfs.net.window import Window
 
@@ -19,7 +20,8 @@ def streamed(resp: httpx2.Response, url: str, window: Window, sink: Sink) -> int
     The reply must start at the window start and end within it; a server
     that ignores Range fails, because the bytes before the start would have
     to be read. The copy ends early when ``sink`` takes fewer bytes than it
-    is given.
+    is given; the rest of the reply is then read when it is at most
+    1 MiB, so the connection stays.
 
     Args:
         resp: The streamed reply.
@@ -45,4 +47,7 @@ def streamed(resp: httpx2.Response, url: str, window: Window, sink: Sink) -> int
         or not span.start < span.stop <= window.stop
     ):
         raise StacError(EIO, f"GET {bare(url)}: 206 without a matching Content-Range")
-    return pour(resp.iter_bytes(), url, sink, window.stop - window.start)
+    chunks = resp.iter_bytes()
+    took = pour(chunks, url, sink, window.stop - window.start)
+    rest(resp, chunks)
+    return took

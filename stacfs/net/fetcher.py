@@ -28,6 +28,7 @@ from stacfs.net.moved import moved
 from stacfs.net.pour import pour
 from stacfs.net.ranged import ranged
 from stacfs.net.relay import Relay
+from stacfs.net.rest import KEEP
 from stacfs.net.sender import Sender
 from stacfs.net.sink import Sink
 from stacfs.net.site import site
@@ -43,7 +44,6 @@ type Json = dict[str, object]
 _MOVED = frozenset({301, 302, 303, 307, 308})
 _IDENTITY = "identity"
 _SERVER_ERROR = 500
-_KEEP = 1 << 20
 
 
 class Fetcher:
@@ -331,6 +331,6 @@ def _loud(
         fail("GET", url, resp.status_code)
     found = sized(resp)
     whole = resp.status_code in {200, 203}
-    if spill and whole and (found is None or found <= _KEEP):
+    if spill and whole and (found is None or found <= KEEP):
         spill(resp.iter_bytes(), found)
     return found

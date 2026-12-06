@@ -16,12 +16,16 @@ from stacfs.zips.space import Space
 from stacfs.zips.stream import Stream
 from stacfs.zips.unpacker import Unpacker
 
+SPAN = 16 << 20
+
 
 class ZipCache:
     """Extracts zip members on demand and serves them after their checks.
 
-    One worker thread per zip runs its streams. A read waits until its
-    member is complete, failed, or no longer served.
+    One worker thread per zip runs its streams. A stream asks for
+    consecutive windows of at most :data:`SPAN` bytes, so a stream that ends
+    early leaves little of a reply unread. A read waits until its member is
+    complete, failed, or no longer served.
 
     :ivar _lock: Guards ``_space`` and every zip state.
     :ivar _space: The zips and their bytes.
@@ -173,10 +177,8 @@ class ZipCache:
             sink = Unpacker(stream, start.offset)
             trouble = ""
             try:
-                self._download(
-                    archive.origin.url,
-                    sink.write,
-                    Window(start.offset, archive.origin.end),
+                self._windows(
+                    archive.origin.url, sink, stream, start.offset, archive.origin.end
                 )
             except StacError as exc:
                 trouble = exc.message or "the zip stream failed"
@@ -189,6 +191,16 @@ class ZipCache:
             if misses > self._retries:
                 return trouble or "the zip stream ended early"
         return ""
+
+    def _windows(
+        self, url: str, sink: Unpacker, stream: Stream, start: int, end: int
+    ) -> None:
+        pos = start
+        while pos < end and not stream.ended:
+            stop = min(pos + SPAN, end)
+            if self._download(url, sink.write, Window(pos, stop)) < stop - pos:
+                return
+            pos = stop
 
     def _first(self, archive: Archive) -> Member | None:
         with self._lock:

@@ -227,3 +227,14 @@ def test_close_drops_every_zip_and_its_members(tmp_path: Path) -> None:
     r.cache.close()
     assert not r.space.zips()
     assert "1/0" not in r.files()
+
+
+def test_a_stream_asks_for_chained_windows_of_at_most_16_mib(tmp_path: Path) -> None:
+    big = {n: os.urandom(12 << 20) for n in "ab"}
+    data = pack(*((n, b, STORED) for n, b in big.items()))
+    r = rig(tmp_path, Net({URL: data}, chunk=1 << 20))
+    holds = {n: r.open(URL, n) for n in "ab"}
+    assert {n: r.read(h) for n, h in holds.items()} == big
+    first, second = r.net.windows
+    assert (first.start, first.stop - first.start) == (0, 16 << 20)
+    assert second.start == first.stop

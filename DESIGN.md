@@ -2,7 +2,7 @@
 
 > **Status:** Revised design, 2026-12-05.
 > Implemented in `stacfs/`; §17 lists the deviations and the verification limits.
-> Where this document and `stacfs.md` disagree, this document is authoritative (§18).
+> It supersedes the original specification, `stacfs.md`, which is not in the repository (§18).
 
 Decision states used in this document:
 
@@ -205,7 +205,7 @@ Example: Sentinel-2 items over Berlin with less than 20 % cloud cover.
 
 Removed relative to the previous revision (D24, D25):
 `collections/`, `items/`, `q/…`, `search/{name}/`, and `query.json` (replaced by `filter.json`).
-Removed relative to `stacfs.md`:
+Removed relative to the original specification:
 `.catalog/` (its files move to `{provider}/`), `items/page_N/` (replaced by `@page/{nnnn}/`, D31), `items/.pagination/`, `browse/` (D16), `.warning` sibling files (replaced by `access`), and `search_schema.json` (§6.4).
 
 ### 3.1 Providers (D23)
@@ -729,7 +729,7 @@ One rule converts catalog, collection, item, and asset objects into directories.
 
 Examples: `{coll}/{id}/properties/eo:cloud_cover` contains `12.4`, `{coll}/{id}/bbox.json` contains the bbox array, `{coll}/description` contains the description text.
 
-This rule replaces the hand-picked file lists of `stacfs.md` (`datetime.txt`, `bbox.geojson`, `keywords.txt`, `href.txt`, …).
+This rule replaces the hand-picked file lists of the original specification (`datetime.txt`, `bbox.geojson`, `keywords.txt`, `href.txt`, …).
 STAC extensions appear without code changes.
 
 The size of a projected file requires its object.
@@ -1070,7 +1070,7 @@ credentials:
   A credential never follows a redirect to a different origin.
 - A credential is never sent over `http://` unless its entry sets `allow_insecure: true`.
 
-This replaces the per-catalog `auth` block of `stacfs.md`.
+This replaces the per-catalog `auth` block of the original specification.
 Asset hosts often differ from catalog hosts; a per-catalog credential would leak to them.
 
 **Token credentials (D21).**
@@ -1501,12 +1501,13 @@ Each one is a candidate for a change of the code or of the text.
 
 ---
 
-## 18. Changes to `stacfs.md`
+## 18. Changes to the original specification
 
-`stacfs.md` remains the statement of motivation.
+The original specification, `stacfs.md`, is not in the repository; README.md states the motivation.
+The section numbers below refer to it.
 These parts are superseded:
 
-| `stacfs.md` | Replaced by |
+| Original specification | Replaced by |
 | -- | -- |
 | §3 layout: `.catalog/`, `page_N/`, `.pagination/`, `browse/`, hand-picked files | §3, §7 |
 | §3 and §7 symlink targets `../../../items/page_X/…`, `../../collections/…`, `../../{catalog}/…` (two of the three are wrong by one level) | §4.3 computed targets |

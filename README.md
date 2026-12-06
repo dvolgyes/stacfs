@@ -1,0 +1,130 @@
+# stacfs
+
+Mount STAC catalogs and APIs as a read-only FUSE filesystem.
+
+stacfs shows [STAC](https://stacspec.org) catalogs (SpatioTemporal Asset Catalogs) as a directory tree.
+You find satellite imagery with `ls` and `cat`, search it through query directories, and read pixel windows from the mounted files with GDAL or rasterio.
+
+## Why
+
+A STAC search returns hundreds of kilobytes of JSON and links to gigabytes of raster data.
+An AI agent, or a person in a shell, usually needs much less: one cloud-free scene over a city in one month, three bands, a small window.
+In a filesystem, the agent reads small text files to select the data and reads only the pixel bytes it needs.
+The JSON and the gigabytes stay on the server.
+The agent never handles credentials or signed URLs; stacfs adds them to its own requests only.
+
+## Requirements
+
+- Linux with FUSE: `/dev/fuse` and libfuse 3 (`fusermount3`); libfuse 2 also works.
+  Containers and sandboxes without FUSE access cannot use stacfs.
+- libfuse 3.17.1 or newer sends file attributes with directory listings (`READDIRPLUS`); older releases work without this speedup.
+- Python 3.12 or newer.
+
+## Install
+
+From a checkout:
+
+```sh
+uv sync
+uv run stacfs --help
+```
+
+## Quick start
+
+```sh
+mkdir -p ~/stac
+uv run stacfs ~/stac                # stays in the foreground; -b detaches
+```
+
+In another shell:
+
+```sh
+ls ~/stac
+cat ~/stac/.stac/help.md
+cd ~/stac/earth_search/sentinel-2-l2a
+ls | head
+cat '?q=bbox=13.2,52.4,13.6,52.6&datetime=2024-06-01..2024-08-31&eo:cloud_cover@lt=20&limit=5/results.tsv'
+ls {id}/
+gdalinfo {id}/{asset}.tif
+cd; fusermount3 -u ~/stac
+```
+
+Always quote query paths: an unquoted `?` or `&` changes the meaning of the command in the shell.
+
+## Layout
+
+```
+/.stac/help.md                    paths, query syntax, paging, errors
+/.stac/providers.json             providers and their status
+/.stac/errors.log                 the last 100 errors
+/{provider}/catalog.json
+/{provider}/{coll}/collection.json
+/{provider}/{coll}/{id}/item.json
+/{provider}/{coll}/{id}/properties/{key}
+/{provider}/{coll}/{id}/{name}.{ext}         asset data, for example B04.tif
+/{provider}/{coll}/{id}/assets/{key}/        asset.json, href, type, size, access, data.{ext}
+/{provider}/{coll}/{id}/vrt/true_color.vrt
+/{provider}/{coll}/@page/0002/               the second page of items; @next links to it
+.../?q=EXPR/                                 a query below the root, a provider, or a collection
+```
+
+A query directory holds the matching items and the files `filter.json`, `status.json`, `count.txt`, `context.json`, `results.tsv`, and `results.geojson`.
+You can also write a STAC item-search body to `filter.json` in a directory that you create with `mkdir '?q=NAME'`.
+`/.stac/help.md` in the mount gives the full syntax.
+
+## Providers
+
+These providers are built in and shown by default; `--no-provider-{flag}` hides one.
+
+| Directory | Flag | Data access |
+| -- | -- | -- |
+| `ms_planetary_computer` | `mpc` | Anonymous; stacfs gets the SAS tokens |
+| `earth_search` | `earth-search` | Anonymous; `naip` and `landsat-c2-l2` are requester-pays |
+| `copernicus_dataspace` | `cdse` | Catalog and search anonymous; data needs a free CDSE account |
+| `nasa_maap` | `maap` | Anonymous |
+| `met_nbs` | `nbs` | Anonymous |
+
+Add more with `--map NAME=TARGET`.
+`TARGET` is a STAC API landing page, or a static Catalog or Collection document: an `https`, `s3`, `gs`, or `az` URL, or a local file.
+
+For Copernicus Data Space data, give the account with `--cdse-user` and `--cdse-pass`, or set `CDSE_USERNAME` and `CDSE_PASSWORD` in the environment, `.env.local`, or `.env` of the working directory.
+
+## Configuration
+
+`--config FILE` reads a YAML file.
+It can add providers, credentials per URL prefix, asset name rules, and limits:
+
+```yaml
+providers:
+  - name: internal
+    target: https://stac.internal.example.com/
+credentials:
+  - match: https://stac.internal.example.com/
+    auth: {type: header, header: X-API-Key, value: '${INTERNAL_STAC_KEY}'}
+default_limit: 100
+result_ttl_seconds: 300
+```
+
+A credential goes only to URLs under its `match` prefix, never to another origin, and never over plain `http`.
+`/.stac/config.json` shows the settings in effect, without secrets.
+The disk cache is in `$XDG_CACHE_HOME/stacfs`; `--cache-dir` changes it.
+
+## Documentation
+
+- [DESIGN.md](DESIGN.md): the design, its decisions, the deviations of the implementation, and the verification limits.
+- [docs/tla](docs/tla/README.md): a TLA+ model of the zip cache concurrency and its TLC results.
+
+## Development
+
+```sh
+uv sync
+uv run pytest tests -n auto
+uv run pre-commit run --all-files
+```
+
+The tests that mount a real FUSE filesystem are skipped when `/dev/fuse` or `fusermount3` is missing.
+
+## License
+
+stacfs is under the BSD 3-Clause License; see [LICENSE](LICENSE).
+It includes a modified copy of [mfusepy](https://github.com/mxmlnkn/mfusepy) in `stacfs/_vendor/`, under the ISC license (`stacfs/_vendor/LICENSE.mfusepy`).

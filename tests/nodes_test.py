@@ -18,9 +18,10 @@ def mount(tmp_path: Path) -> Mount:
 
 
 def test_root_and_meta(mount: Mount) -> None:
-    assert ls(mount, "/") == [".stac", "cdse", "nbs"]
-    assert ls(mount, "/.stac") == ["help.md"]
-    assert cat(mount, "/.stac/help.md") == b"help\n"
+    assert ls(mount, "/") == [".stac", "llms.txt", "cdse", "nbs"]
+    assert ls(mount, "/.stac") == ["errors.log"]
+    assert cat(mount, "/llms.txt") == b"# guide\n"
+    assert cat(mount, "/.stac/errors.log") == b""
 
 
 def test_provider(mount: Mount) -> None:

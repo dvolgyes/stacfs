@@ -194,6 +194,7 @@ def test_providers() -> None:
         "{name: 1, target: t}",
         "{name: x, target: ''}",
         "{name: '', target: t}",
+        "{name: llms.txt, target: t}",
     ],
 )
 def test_refused_providers(item: str) -> None:

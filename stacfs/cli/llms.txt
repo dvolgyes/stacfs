@@ -1,0 +1,511 @@
+# stacfs
+
+> This directory is a stacfs mount: STAC catalogs (satellite and other geospatial data) shown as a directory tree.
+> Browse catalogs with `ls` and `cat`, search with query directories whose names start with `?q=`, and read pixels from the data files or the VRT files with GDAL, rasterio, or any program that reads files.
+> Nothing needs to be installed or configured: the mount is ready.
+> This file describes how the tree works; the section "This mount" at the end, when present, describes this mount.
+
+The examples assume that the current directory is the mount root.
+Item IDs in the examples are illustrative; list a directory to see real ones.
+
+## What the mount is
+
+- Each top-level directory is one provider: one STAC catalog or STAC API.
+- The tree is read-only, except for query directories that you create and the `filter.json` files in them.
+- Every file is produced on demand from the catalog: the first access sends requests to the provider, later accesses come from caches.
+- A listing of a directory sends at most the requests that the listing needs; it never downloads asset data.
+- Data files are byte-exact proxies of the remote objects: a read of bytes `a` to `b` fetches those bytes, not the whole file.
+- No URL with credentials and no credential appears anywhere in the mount: every `href` is redacted, and data is read only through the mount.
+- Errors are reported as errno values; `/.stac/errors.log` and the `status.json` of a query directory give the reasons.
+
+## Layout
+
+```
+/
+├── llms.txt                     this file
+├── .stac/                       files about the mount itself
+│   ├── config.json              the settings, without secrets
+│   ├── providers.json           each provider: name, target, kind, status
+│   └── errors.log               the last 100 errors
+├── ?q=EXPR/                     a query over all providers (not listed)
+└── {provider}/
+    ├── catalog.json             the root document
+    ├── conformance.txt          STAC API only: one conformance class per line
+    ├── queryables.json          STAC API with filter support only
+    ├── ?q=EXPR/                 a query over this provider (not listed)
+    └── {coll}/                  one collection
+        ├── collection.json      the full collection
+        ├── {key}, {key}.json    one file per top-level key of the collection
+        ├── summaries/{key}      one file per summary
+        ├── assets/{key}/        collection assets
+        ├── queryables.json      STAC API with filter support only
+        ├── ?q=EXPR/             a query over this collection (not listed)
+        ├── @next                symlink to @page/0002, when there is a second page
+        ├── @page/{nnnn}/        numbered pages of items
+        └── {id}/                one item; the first page of items is listed here
+            ├── item.json        the full item
+            ├── {key}, {key}.json  one file per top-level key of the item
+            ├── properties/{key}   one file per property
+            ├── {name}.{ext}     asset data, for example B04.tif or red.tif
+            ├── Product/         Copernicus Data Space: the unpacked product
+            ├── product.zip/     MET Norway NBS: the members of the zip
+            ├── assets/{key}/    one directory per asset
+            │   ├── asset.json   the full asset
+            │   ├── href         the redacted URL
+            │   ├── type         the media type, when given
+            │   ├── roles.json   the roles, when given
+            │   ├── {key}, {key}.json  one file per other asset key
+            │   ├── size         the size in bytes
+            │   ├── access       how the data is read: range or spool
+            │   └── data.{ext}   the asset data; always present
+            └── vrt/
+                ├── true_color.vrt      when red, green, and blue bands exist
+                └── {k1}+{k2}+….vrt     any combination of assets (not listed)
+```
+
+## Providers
+
+- A provider directory is one STAC root.
+- The built-in providers are:
+  - `ms_planetary_computer`: Microsoft Planetary Computer, `https://planetarycomputer.microsoft.com/api/stac/v1`.
+  - `earth_search`: Element 84 Earth Search, `https://earth-search.aws.element84.com/v1`.
+    Its `naip` and `landsat-c2-l2` data is requester-pays and needs AWS credentials at mount time; without them, data reads fail with `EACCES`.
+  - `copernicus_dataspace`: Copernicus Data Space Ecosystem, `https://stac.dataspace.copernicus.eu/v1`.
+    The catalog and searches are anonymous; data reads need a CDSE login that was given at mount time, and fail with `EACCES` without it.
+  - `nasa_maap`: NASA MAAP, `https://stac.maap-project.org`.
+  - `met_nbs`: MET Norway NBS (Sentinel data over Norway), `https://nbs.csw.met.no/stac`.
+    Its collection directories are named by collection title (for example `S2A-MSI-L2A`), not by the UUID collection ID.
+- A mount can disable built-in providers and add others; `/.stac/providers.json` lists the providers of this mount.
+- `/.stac/providers.json` gives, for each provider, its `name`, its `target` (the root URL, redacted, or a local path), its `kind` (`api`, or `detected on first access`), and its `status` (`ok`, or the reason why the root document cannot be read).
+- A provider is either a STAC API or a static catalog.
+  A static catalog lists every collection reachable through its child links, at any depth, as one flat list.
+  A static root that is a single Collection is a provider with exactly one collection.
+- Two providers can hold the same acquisition under different item IDs.
+  For example, Planetary Computer `S2B_MSIL2A_20260614T101559_R065_T33UUU_20260614T122401` and Copernicus Data Space `S2B_MSIL2A_20260614T101559_N0512_R065_T33UUU_20260614T122401` are one scene.
+
+## Provider, collection, and item directories
+
+- A provider directory lists `catalog.json`, then `conformance.txt` (STAC API only), then `queryables.json` (STAC API with filter support only), then the collection directories.
+- `catalog.json` is the root document of the provider, with hrefs redacted.
+- `conformance.txt` lists the conformance classes of the API, one per line.
+- `queryables.json` shows the properties that the server can filter on; it exists only when the server offers it (a 404 means no file).
+  It is fetched on first access, not by a listing.
+- A collection directory lists `collection.json`, `summaries/`, `assets/`, the projected key files, the item directories of the first page, `@next`, `@page/`, and `queryables.json` (when the API supports filters).
+- A collection directory resolves any item ID of the collection on lookup, also an item that is not on the first page: `cat 'earth_search/sentinel-2-l2a/S2B_33UUU_20240614_0_L2A/item.json'` works without a listing.
+- An item directory lists `item.json`, `properties/`, `assets/`, `vrt/` (when the item shows at least one asset), product trees, the asset data files, and the projected key files.
+- Each item has exactly one canonical directory, `/{provider}/{coll}/{id}/`.
+  Everywhere else (query directories and pages), items appear as symlinks to it.
+
+**Projection of objects into files.**
+One rule turns every catalog, collection, item, and asset object into files:
+
+1. `catalog.json`, `collection.json`, `item.json`, or `asset.json` holds the full object, with hrefs redacted.
+2. Each top-level key becomes one file:
+   - a string becomes a file named `{key}` with the raw text and a newline;
+   - a number, boolean, or null becomes a file named `{key}` with the JSON literal and a newline;
+   - an array or object becomes a file named `{key}.json` with the JSON.
+3. `properties` (items), `summaries` (collections), and `assets` (items and collections) become directories, whose keys follow rule 2 one level deep.
+
+Examples:
+
+- In an item directory, `cat properties/eo:cloud_cover` prints a number such as `12.4`.
+- In an item directory, `cat properties/datetime` prints the acquisition time, and `cat bbox.json` prints the bbox array.
+- `cat 'earth_search/sentinel-2-l2a/description'` prints the collection description.
+- `ls 'earth_search/sentinel-2-l2a/summaries/'` lists the summary keys.
+
+**Reserved names win.**
+When a catalog key has the name of a fixed entry, the fixed entry wins:
+
+| Directory | Order of precedence |
+| -- | -- |
+| provider | `catalog.json`, `conformance.txt`, `queryables.json`, then collections |
+| collection | `collection.json`, `summaries`, `assets`, `queryables.json`, `@next`, `@page`, then key files, then item IDs |
+| item | `item.json`, `properties`, `assets`, `vrt`, then data files and product trees, then key files |
+| query directory | `filter.json`, the result files, `@next`, `@page`, then nested query directories, then children |
+
+- A key file that loses stays readable in the full JSON file.
+- A data file that loses stays readable as `assets/{key}/data.{ext}`.
+- An item whose ID loses to a collection entry is reachable through a query: `{p}/{coll}/?q=ids={id}/{id}`.
+
+## Asset directories
+
+`assets/{key}/` exists for each asset of an item or a collection, and holds:
+
+- `asset.json`: the full asset object, href redacted.
+- `href`: the redacted URL of the data (provenance only; read data through the mount, not through this URL).
+- `type`, `roles.json`, `title`, `eo:bands.json`, `raster:bands.json`, and every other asset key, by the projection rule.
+- `size`: the size of the data in bytes, with a newline.
+- `access`: `range` or `spool`, with a newline (see "Reading data").
+  For a TIFF that is read by ranges but whose `type` does not say `profile=cloud-optimized`, a second line says: `note: this TIFF is not marked cloud-optimized; ranged reads work but can be slow`.
+- `data.{ext}`: the data bytes.
+  It is always present, also when the item-level data file is renamed or hidden by a name conflict.
+
+An asset with the `tiles` role has no data files and no `assets/{key}/` directory.
+`size`, `access`, and `data.{ext}` need the asset's data URL; an asset without a usable href fails with `ENOENT` for them.
+
+## Data file names
+
+Each asset has two data files with the same bytes: `{name}.{ext}` in the item directory, and `assets/{key}/data.{ext}`.
+Collection assets have only `assets/{key}/data.{ext}`.
+
+- `ext` is the suffix of the URL path of the asset's href (query string ignored), for example `tif`, `jp2`, `nc`, or `zip`.
+  Without a suffix, `ext` comes from the asset's media `type`, else it is `bin`.
+- The default name is `{key}.{ext}`; when the key already ends with `.{ext}` (case-insensitive), the name is the key.
+  Planetary Computer Sentinel-2 L2A gives `B04.tif`, `SCL.tif`, and `visual.tif`; Earth Search gives `red.tif`, `nir.tif`, and `scl.tif`; Copernicus Data Space gives `B04_10m.jp2`.
+- A provider or the mount configuration can rename data files by trusted rules; catalog data cannot.
+  `met_nbs` names its download asset `product.zip`.
+- When two assets of one item get the same name, neither gets a data file in the item directory; both stay readable in `assets/{key}/`, and `/.stac/errors.log` names them.
+
+## Reading data
+
+**Read strategies.**
+The `access` file of an asset tells the strategy, once the first read or size request has found it:
+
+- `range`: the server answers range requests.
+  A read fetches only the bytes it needs, through a block cache.
+  This is the normal case for Cloud-Optimized GeoTIFFs and most object stores.
+- `spool`: the server ignores range requests.
+  The first read downloads the whole object once into a disk spool, and all reads serve from there.
+  An object larger than `max_spool_bytes` (default 2 GiB) fails with `EIO`.
+
+**Sizes.**
+`st_size` of a data file comes from, in order: the asset's `file:size`; one HEAD request; a one-byte range read; a plain GET whose stream ends after the headers; the spool.
+
+- `ls -l` of an item shows a declared or known size without a request; a file whose size is unknown is looked up when `ls -l` asks for it.
+- The first size request in an item also measures the other data files of that item in the background, so `ls -l` of an item waits about one round trip, not one per file.
+- A file whose size cannot be found fails `stat` with `EIO`; an object that does not exist (HTTP 404 or 410) gives `ENOENT`.
+- A data file never reports size 0.
+
+**Read granularity and read-ahead.**
+
+- Ranged reads are aligned to 64 KiB blocks, and blocks are cached (128 MiB per mount, least recently used first out).
+  Repeated small reads of the same region send no new request.
+- A sequential read of one file (each read starting where the previous one ended) is detected: from the third sequential read on, one request fetches 4, 8, 16, … read lengths ahead, at most 8 MiB.
+  `cp`, `cat`, and `shutil.copyfile` therefore run near the network bandwidth.
+- Scattered reads, such as the header and tile reads of a COG, fetch only their own blocks.
+
+**What to use.**
+
+- For a window of a COG, open the data file with GDAL or rasterio and read the window; only the needed tiles are fetched.
+- For a whole file, `cp` it; it is downloaded once.
+- Do not search for the asset URL to pass to GDAL: the `href` file is redacted, and the mount path is the supported way.
+
+## VRT files
+
+`vrt/` in an item directory holds GDAL VRT files that combine the item's assets into one raster.
+Their band sources are relative mount paths, `../assets/{key}/data.{ext}`, so GDAL reads the data through the mount and no URL appears in them.
+Open a VRT in place; a copy outside the mount loses its sources.
+
+- `vrt/true_color.vrt` stacks the assets with the common names `red`, `green`, and `blue`, in that order.
+  Each must be a one-band asset with that common name (from `eo:bands` or STAC 1.1 `bands`).
+  Among several assets with one common name, the finest grid wins, then catalog order.
+  It is listed only when it can be built.
+- `vrt/{k1}+{k2}+….vrt` stacks any shown assets in the given order; it is not listed, but it opens.
+  Use the encoded asset keys (see "Names"), and write a `+` inside a key as `%2B`.
+  One key alone also works: `vrt/B08.vrt`.
+- An asset gives one VRT band per entry of its `raster:bands` (or STAC 1.1 `bands`); a three-band `visual` asset gives three bands.
+  The band description is the encoded asset key; a band with the common name `red`, `green`, or `blue` gets that color interpretation.
+- The grid comes from STAC metadata only: `proj:shape` and `proj:transform` for size and geotransform; `proj:code`, `proj:epsg`, or `proj:wkt2` for the CRS; `raster:bands` for data type and nodata.
+  Asset fields win over item properties of the same name.
+- The VRT covers the union of its sources' extents at the finest pixel size; coarser sources (for example a 20 m band beside 10 m bands) are resampled by GDAL.
+- A VRT is built from metadata only, so listing `vrt/` and `stat` of a VRT send no request.
+- A VRT that cannot be built does not exist (`ENOENT`), and `/.stac/errors.log` says why.
+  Causes: sources with different CRS, a missing `proj:` field or data type, a rotated grid, or an unknown key.
+- Band table: some catalogs give no data types (Planetary Computer Sentinel-2 L2A has `eo:bands` but no `raster:bands`).
+  For these, a trusted table of the provider or of the mount configuration gives the data types, and the VRT exists.
+  The first `open` of such a VRT reads the first 64 KiB of each of those assets and checks the TIFF header against the table: band count, data type, size, and nodata.
+  On a difference, or when the file is not a TIFF, `open` fails with `EIO`, and `/.stac/errors.log` names the VRT, the asset, and the difference.
+
+## Product trees and zips
+
+- `copernicus_dataspace` items with an OData `Product` asset show the unpacked product as `Product/`, for example `Product/S2C_MSIL2A_….SAFE/GRANULE/…/IMG_DATA/R10m/…_B04_10m.jp2`.
+  Each directory of the tree is listed with one request, without a login; reading a file needs the CDSE login.
+  When a tree listing fails, the lookup gives `EIO`.
+  The zip of the whole product (`Product.zip`, `assets/Product/data.zip`) is shown only when the mount enables it (`cdse_zip` in `/.stac/config.json`); the server assembles it per request and refuses ranges, so a read spools the whole product.
+- `met_nbs` zip assets are directories, `product.zip/`, holding the members of the zip as files; the zip bytes stay readable as `assets/{key}/data.zip`.
+  - Listing and `stat` inside `product.zip/` read only the end of the zip (the central directory) and never start an extraction.
+  - A directory inside it lists entries in zip order; `ls` sorts by name, while `ls -U`, `find`, and `os.scandir` keep zip order.
+  - `open` of a member returns at once; the first `read` waits until the member is extracted and its CRC-32 is checked.
+    One stream extracts the opened member and then the following members, so reading the members in zip order is fastest.
+  - A member that fails its check gives `EIO`, and `/.stac/errors.log` names it.
+  - Member names with characters other than `A-Z a-z 0-9 . _ -` are not listed.
+
+## Pages
+
+Every directory that lists items shows one page of them: a collection directory, a collection-scope query directory, and a filtered collection view below a query.
+
+```
+{dir}/                 page 1
+{dir}/@next            symlink to @page/0002, when there is a second page
+{dir}/@page/0001/      page 1 again
+{dir}/@page/0002/      page 2
+{dir}/@page/{nnnn}/@next   symlink to the next page, when there is one
+{dir}/@page/{nnnn}/@prev   symlink to the previous page, from page 2 on
+```
+
+- A page is one server response of up to 100 items; a server can return fewer.
+- Page names have exactly 4 digits, `0001` to `9999`; `@page/1` and `@page/00001` do not exist.
+- Pages are reached only by following the server's `next` links, one request per page.
+  A lookup of a far page walks from the last reached page, at most `max_page_walk` (default 100) pages per lookup.
+  A further page fails with `EIO`; a repeated lookup continues from where the walk stopped.
+  Prefer `@next`, or a narrower query, to a jump to a far page.
+- `ls @page/` lists all pages when the server gives an exact count, else the reached pages and the next one.
+- A page after the last page gives `ENOENT`.
+- In a page directory, items are symlinks to the canonical item directories.
+- Pages belong to one snapshot of the listing; a walk that pauses for more than `result_ttl_seconds` (default 300) can start a new snapshot, in which items can move between pages.
+
+## Queries
+
+A directory name that starts with `?q=` or `?search=` is a query: it shows the items that match its constraints.
+Query directories are not listed; open them by name.
+They exist below the root (all providers), below a provider (all its collections), below a collection, and below another query or view.
+`?q=` and `?search=` are the same.
+
+```
+cat 'earth_search/sentinel-2-l2a/?q=summer:bbox=13.2,52.4,13.6,52.6&datetime=2024-06-01..2024-08-31&eo:cloud_cover@lt=20&sortby=+eo:cloud_cover&limit=10/results.tsv'
+ls 'earth_search/?q=collections=sentinel-2-l2a&datetime=2024-06-01..2024-06-02/'
+ls '?q=bbox=13.2,52.4,13.6,52.6&limit=5/'
+ls '?q=bbox=13.2,52.4,13.6,52.6&datetime=2024-07-01..2024-07-31/ms_planetary_computer/sentinel-2-l2a/'
+```
+
+**Shell quoting.**
+Always quote query paths.
+zsh refuses an unquoted word with `?` that matches no listed name, before the mount sees it; an unquoted `&` ends the command.
+Python, GDAL, and rasterio take the path as given.
+
+**Syntax.**
+
+```
+?q=[LABEL:]CONSTRAINT&CONSTRAINT&…
+?search=[LABEL:]CONSTRAINT&CONSTRAINT&…
+```
+
+| Constraint | Meaning | Example |
+| -- | -- | -- |
+| `bbox=w,s,e,n` | bounding box in WGS84 degrees (4 or 6 numbers) | `bbox=13.2,52.4,13.6,52.6` |
+| `datetime=a..b` | interval; `a..` and `..b` are open; one value is an instant | `datetime=2024-06-01..2024-08-31` |
+| `collections=a,b` | collections; root and provider queries only | `collections=sentinel-2-l2a` |
+| `ids=a,b` | item IDs | `ids=S2A_1,S2B_2` |
+| `{prop}@{op}={value}` | property comparison; `op` is `eq ne lt le gt ge in` | `eo:cloud_cover@lt=20` |
+| `sortby=+p,-q` | sort order, `+` ascending, `-` descending | `sortby=-datetime` |
+| `limit=N` | at most N items in total, N ≥ 1 | `limit=10` |
+| `filter={cql2-text}` | CQL2 text, percent-encoded | `filter=platform%3D%27sentinel-2a%27` |
+
+- Constraints are joined with `&`; their order does not matter.
+- Keys and values are percent-decoded: write `/` in a value as `%2F`, `&` as `%26`, and `%` as `%25`.
+- A value that is valid JSON is a JSON value: `20` is a number, `true` a boolean, `sentinel-2a` and `0042` are strings, `%220042%22` is the string `0042`.
+- `@in` takes a comma-separated list: `platform@in=sentinel-2a,sentinel-2b`.
+- Repeated `{prop}@{op}` constraints all apply: `eo:cloud_cover@ge=5&eo:cloud_cover@le=20`.
+  A repeated `bbox`, `datetime`, `limit`, or `sortby` in one name gives `ENOENT`.
+- `collections=` accepts collection directory names and collection IDs.
+- An unknown key or a malformed value gives `ENOENT`, and `/.stac/errors.log` says why.
+- `/{p}/queryables.json` and `/{p}/{coll}/queryables.json` list the properties that a STAC API can filter on.
+
+**Labels.**
+`summer:` before the constraints is an optional label; it does not change the query, and `status.json` shows it.
+The text before the first `:` is a label when it is a plain word (`[A-Za-z0-9_-]{1,64}`).
+So `?q=eo:cloud_cover@lt=20` has the label `eo` and the constraint `cloud_cover@lt=20`.
+Start such a query with `:`: `?q=:eo:cloud_cover@lt=20`, or put another constraint first: `?q=limit=50&eo:cloud_cover@lt=20`.
+`status.json` shows the parsed label and filter, so a misread is visible.
+
+**Nesting.**
+A query inside a query adds its constraints: `?q=limit=5/?q=platform@eq=sentinel-2a` equals `?q=limit=5&platform@eq=sentinel-2a`.
+A query below a view combines with the queries above it: `?q=bbox=13.2,52.4,13.6,52.6/earth_search/sentinel-2-l2a/?q=eo:cloud_cover@lt=10/`.
+Use nesting when one name would be longer than 255 bytes.
+
+| Key | Combination along the path |
+| -- | -- |
+| `bbox`, `datetime` | intersection; disjoint values give an empty result, not an error |
+| `collections`, `ids` | intersection of the sets |
+| `{prop}@{op}`, `filter`, written `query` | all apply |
+| `limit` | the smallest value |
+| `sortby` | at most one on the path; a second gives `ENOENT` |
+| written `intersects`, `fields` | at most one on the path; a second makes the state `error` |
+
+**What a query directory lists.**
+
+| Where | Listed children |
+| -- | -- |
+| below the root: `?q=EXPR/` | every provider, as a filtered view; no request is sent |
+| below a provider, or in a provider view: `{p}/?q=EXPR/` | the collections that pass `collections` and whose extent intersects `bbox` and `datetime`; a collection without a valid extent is listed; property filters do not hide collections |
+| below a collection, or in a collection view: `{coll}/?q=EXPR/` | the matching items, page 1, as symlinks to the canonical item directories, with `@next` and `@page/` |
+
+- A view (`?q=EXPR/{p}/` or `?q=EXPR/{p}/{coll}/`) lists only filtered children and nested query directories; the metadata files stay in the canonical directory.
+- Item symlinks keep the provider and collection levels: at root scope `{p}/{coll}/{id}`, at provider scope `{coll}/{id}`, at collection scope `{id}`.
+  `readlink` gives a relative target such as `../../../earth_search/sentinel-2-l2a/{id}`.
+
+**Files of a query directory.**
+A query directory (not a view) also holds these files, which cover every item below its scope:
+
+| File | Content |
+| -- | -- |
+| `filter.json` | the effective filter of the path as a STAC item-search body; read-only in a path-form query |
+| `status.json` | `state` (`pending`, `ok`, `partial`, `error`), `executed_at`, `name` (the label), `effective` (the filter), `warnings`, `error`, and `request` (state per provider, page size, pages fetched) |
+| `count.txt` | the number of matches, or `unknown` when the server does not say |
+| `context.json` | `matched`, `matched_kind` (`exact`, `estimate`, `unknown`), `returned`, `limit`, and `truncated` (whether items exist beyond the result files) |
+| `results.tsv` | a header row, then one row per item in the server's order: `rank`, `provider`, `collection`, `id`, `datetime`, then the properties in `tsv_columns` (see "This mount"); an absent value is an empty cell |
+| `results.geojson` | the items as a GeoJSON FeatureCollection, hrefs redacted |
+
+- `results.tsv` is the fastest overview: one read gives IDs, dates, and cloud cover in rank order.
+  `ls` sorts names and cannot show rank.
+- In `results.tsv`, `proj:code` falls back to `EPSG:{proj:epsg}`, and `gsd` falls back to the finest asset `gsd`.
+- The search runs at the first read of `count.txt`, `context.json`, or `results.*`, or at the first listing of a collection-scope query.
+  Reading `filter.json` or `status.json` does not run it.
+- The result is a snapshot.
+  After `result_ttl_seconds` (default 300) without access, the next access searches again.
+- Without `limit`, the result files hold the first `default_limit` (default 100) items; with `limit`, at most `max_result_items` (default 1000).
+  The pages hold all matches, up to `limit`.
+- In state `error`, reads of `count.txt`, `context.json`, and `results.*`, and listings of items, fail with `EIO`; `status.json` says why.
+- State `partial` means that some results are missing: a provider failed in a root query, the page limit was reached, a cross-origin `next` link was not followed, or a local scan stopped; `warnings` says which.
+
+**How queries run.**
+
+- A STAC API evaluates the query on the server (CQL2 `filter`, else the `query` extension).
+- A static catalog, or a constraint that the server cannot evaluate, is evaluated locally over at most `static_scan_limit` (default 10000) items; a scan that stops there gives state `partial`.
+- `sortby` on a server without sort support gives state `error`.
+- A root query runs on every provider in parallel.
+  With `sortby`, the results are merged by sort key; without it, they are concatenated in provider-name order.
+  `limit` applies to the total.
+- Results from different providers are not deduplicated: use `collections=` or a provider-scope query when one copy of each acquisition is enough.
+
+## Written filters
+
+A query directory whose name is a label only (`?q=NAME` or `?search=NAME`) holds a `filter.json` that you write.
+It accepts every STAC item-search field, also those that the path form cannot express, such as `intersects`, `fields`, and `query`.
+
+```
+mkdir 'earth_search/?q=mine'
+echo '{"collections": ["sentinel-2-l2a"], "intersects": {"type": "Point", "coordinates": [13.4, 52.5]}, "limit": 5}' > 'earth_search/?q=mine/filter.json'
+cat 'earth_search/?q=mine/status.json'
+cat 'earth_search/?q=mine/results.tsv'
+ls 'earth_search/?q=mine/sentinel-2-l2a/'
+rmdir 'earth_search/?q=mine'
+```
+
+- `mkdir` works in the root, a provider, a collection, a query directory, and a view; the new directory is listed by its parent until `rmdir` or unmount.
+  At most `max_query_dirs` (default 1000) written directories exist per mount; above that, `mkdir` fails with `ENOSPC`.
+- `mkdir` of a name with constraints (`?q=bbox=13.2,52.4,13.6,52.6`) fails with `EEXIST`: that directory already exists without `mkdir`.
+- States: before a write, the directory holds only `status.json` (state `pending`); after an invalid write, `filter.json` and `status.json` (state `error`, with the reason); after a valid write, all result files and the items.
+- The body is a STAC item-search JSON object of at most 1 MiB (`EFBIG` above): `bbox`, `datetime` (with `/`), `intersects`, `collections`, `ids`, `filter`, `filter-lang`, `query`, `sortby`, `limit`, `fields`.
+- Write it with `>`, `tee`, or a program that writes the file in place.
+  Editors that save through a temporary file and a rename do not work (`EROFS`).
+- Invalid JSON fails at `close` with `EINVAL`; many shells ignore that error, so read `status.json` after each write.
+- `rm filter.json` clears the body; the directory is pending again.
+- The filter combines with all query segments above the directory.
+- Written filters live in memory and end at unmount.
+
+## Names
+
+Names from catalog data (collection IDs, item IDs, asset keys, property and summary keys) are percent-encoded:
+
+- `%` becomes `%25`, `/` becomes `%2F`, and NUL becomes `%00`;
+- a leading `.`, `?`, or `@` becomes `%2E`, `%3F`, or `%40`.
+
+All other characters stay: `properties/eo:cloud_cover` is a plain file name, and the collection `a/b` is the directory `a%2Fb`.
+A name longer than 255 bytes becomes its first 200 bytes, `~`, and 16 hex digits of a hash; such a name works only after its directory was listed.
+
+## File modes and caching
+
+- Directories are `0555`; directories that accept query directories are `0755`; files are `0444`; a written `filter.json` is `0644`; symlinks are `0777`.
+- `st_mtime` of a file is the time its content was fetched or computed.
+- Attributes are cached by the kernel for 10 s, so a changed `status.json` can look stale for up to 10 s; reading it again after that shows the new state.
+- `statfs` reports a synthetic device with a block size of 4096.
+
+## Errors
+
+| errno | Meaning |
+| -- | -- |
+| `ENOENT` | the path or object does not exist; a malformed query; a VRT that cannot be built; a page after the last one |
+| `ENOTDIR` | listing a file |
+| `EISDIR` | reading a directory |
+| `EROFS` | changing the tree outside the written query surface: creating, renaming, or removing files or directories |
+| `EINVAL` | `close` of a written `filter.json` that is not valid JSON |
+| `EFBIG` | a written `filter.json` larger than 1 MiB |
+| `EEXIST` | `mkdir` of an existing name, including any query name with constraints |
+| `ENOSPC` | `mkdir` of a query directory above `max_query_dirs` |
+| `EACCES` | the server refused the request (401, 403), a login is missing, a URL was refused by policy, or the server sent a login page instead of data; also `access(W_OK)` outside the writable surface |
+| `EIO` | the server failed or timed out after retries; a query in state `error`; a size that cannot be found; a page walk beyond `max_page_walk`; a VRT whose files differ from its band table; a zip member that fails its check; an internal error |
+
+An errno carries no reason: read `/.stac/errors.log`, whose lines are `time<TAB>path<TAB>reason`, oldest first, the last 100 errors.
+For a query, `status.json` holds the reason.
+
+## The /.stac directory
+
+- `config.json`: the settings of this mount, without secrets: network limits, search and cache limits, the providers, the asset rename rules (`asset_names`), the band table rows (`asset_bands`), and `cdse_zip`.
+- `providers.json`: each provider with its name, target, kind, and status; reading it checks that each root document can be read.
+- `errors.log`: the last 100 errors.
+
+## Recipes
+
+Find Sentinel-2 L2A scenes over Berlin in July 2024 with less than 10 % cloud cover, best first:
+
+```
+cat 'earth_search/sentinel-2-l2a/?q=bbox=13.2,52.4,13.6,52.6&datetime=2024-07-01..2024-07-31&eo:cloud_cover@lt=10&sortby=+eo:cloud_cover&limit=20/results.tsv'
+```
+
+Find which collections of a provider cover an area and a time:
+
+```
+ls 'ms_planetary_computer/?q=bbox=13.2,52.4,13.6,52.6&datetime=2024-07-01..2024-07-31/'
+```
+
+Search all providers and see where the items come from:
+
+```
+cut -f2,3,4 '?q=bbox=13.2,52.4,13.6,52.6&datetime=2024-07-01..2024-07-02&limit=20/results.tsv'
+```
+
+Inspect one item:
+
+```
+cd 'earth_search/sentinel-2-l2a/?q=bbox=13.2,52.4,13.6,52.6&datetime=2024-07-01..2024-07-31&eo:cloud_cover@lt=10&limit=1'
+id=$(awk -F'\t' 'NR == 2 {print $4}' results.tsv)
+cd "$id"
+ls; cat properties/eo:cloud_cover; ls assets/; cat assets/red/size assets/red/access
+```
+
+Read a window of a band with rasterio:
+
+```
+import rasterio
+from rasterio.windows import Window
+with rasterio.open("earth_search/sentinel-2-l2a/S2B_33UUU_20240614_0_L2A/red.tif") as ds:
+    block = ds.read(1, window=Window(0, 0, 512, 512))
+```
+
+Read a true-color image through the VRT:
+
+```
+gdalinfo 'earth_search/sentinel-2-l2a/S2B_33UUU_20240614_0_L2A/vrt/true_color.vrt'
+gdal_translate -outsize 10% 10% 'earth_search/sentinel-2-l2a/S2B_33UUU_20240614_0_L2A/vrt/true_color.vrt' /tmp/preview.tif
+```
+
+Stack near infrared, red, and green (a false-color composite) in that order:
+
+```
+gdalinfo 'earth_search/sentinel-2-l2a/S2B_33UUU_20240614_0_L2A/vrt/nir+red+green.vrt'
+```
+
+Walk all pages of a query:
+
+```
+d='earth_search/sentinel-2-l2a/?q=bbox=13.2,52.4,13.6,52.6&datetime=2024-01-01..2024-12-31'
+ls "$d"; ls "$d/@page/"; ls "$d/@page/0002/"
+```
+
+Use a written filter for a polygon:
+
+```
+mkdir 'earth_search/?q=field'
+echo '{"collections": ["sentinel-2-l2a"], "intersects": {"type": "Polygon", "coordinates": [[[13.30, 52.45], [13.40, 52.45], [13.40, 52.55], [13.30, 52.55], [13.30, 52.45]]]}, "datetime": "2024-07-01T00:00:00Z/2024-07-31T23:59:59Z", "limit": 10}' > 'earth_search/?q=field/filter.json'
+cat 'earth_search/?q=field/status.json'
+cat 'earth_search/?q=field/results.tsv'
+rmdir 'earth_search/?q=field'
+```
+
+Find out why something failed:
+
+```
+tail -5 .stac/errors.log
+cat .stac/providers.json
+```

@@ -1,4 +1,4 @@
-"""The files of ``/.stac/`` (§3, D12)."""
+"""The files of ``/.stac/`` and ``/llms.txt`` (§3, D12)."""
 
 import json
 from collections.abc import Callable, Mapping
@@ -11,12 +11,13 @@ from stacfs.config.model import Config
 from stacfs.config.view import view
 from stacfs.errorlog import ErrorLog
 from stacfs.nodes.source import Source
+from stacfs.paths.reserved import LLMS, META
 
 
 def meta(
     config: Config, sources: Mapping[str, Source], log: ErrorLog, *, zips: bool
-) -> Mapping[str, Callable[[], bytes]]:
-    """Return the producers of ``config.json``, ``providers.json``, ``help.md``, and ``errors.log``.
+) -> Mapping[tuple[str, ...], Callable[[], bytes]]:
+    """Return the producers of ``/llms.txt`` and of the files in ``/.stac``.
 
     Args:
         config: The parsed configuration; served without secrets.
@@ -25,15 +26,16 @@ def meta(
         zips: Whether on-demand zips are shown (``--cdse-zip``).
 
     Returns:
-        File name to its content producer; each call builds the current content.
+        Path segments to the content producer; each call builds the current
+        content. The order is the listing order of each directory.
     """
     settings = json.dumps(view(config) | {"cdse_zip": zips}, indent=2).encode()
     return MappingProxyType(
         {
-            "config.json": partial(bytes, settings + b"\n"),
-            "providers.json": partial(listing, sources),
-            "help.md": files("stacfs.cli").joinpath("help.md").read_bytes,
-            "errors.log": partial(_encoded, log),
+            (LLMS,): files("stacfs.cli").joinpath(LLMS).read_bytes,
+            (META, "config.json"): partial(bytes, settings + b"\n"),
+            (META, "providers.json"): partial(listing, sources),
+            (META, "errors.log"): partial(_encoded, log),
         }
     )
 

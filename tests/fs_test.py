@@ -69,8 +69,9 @@ def test_modes_and_sizes(ops: Stacfs) -> None:
     assert tif["st_uid"] == 1000
     assert tif["st_gid"] == 100
     assert tif["st_mtime"] == MTIME
-    help_md = ops.getattr("/.stac/help.md", None)
-    assert help_md["st_size"] == len(b"help\n")
+    guide = ops.getattr("/llms.txt", None)
+    assert guide["st_mode"] == st.S_IFREG | 0o444
+    assert guide["st_size"] == len(b"# guide\n")
 
 
 def test_inodes_are_stable_and_above_the_floor(ops: Stacfs) -> None:
@@ -83,10 +84,17 @@ def test_inodes_are_stable_and_above_the_floor(ops: Stacfs) -> None:
 
 def test_listing_is_buffered(ops: Stacfs) -> None:
     entries = ops.readdir("/", 0)
-    assert [name for name, _, _ in entries] == [".", "..", ".stac", "cdse", "nbs"]
+    assert [name for name, _, _ in entries] == [
+        ".",
+        "..",
+        ".stac",
+        "llms.txt",
+        "cdse",
+        "nbs",
+    ]
     assert {offset for _, _, offset in entries} == {0}
     assert entries[0][1] == {"st_mode": st.S_IFDIR, "st_ino": ino("/")}
-    assert entries[3][1]["st_ino"] == ino("/cdse")
+    assert entries[4][1]["st_ino"] == ino("/cdse")
     assert "B04.tif" in names(ops, ITEM)
 
 
@@ -106,7 +114,7 @@ def test_reads(ops: Stacfs) -> None:
     assert read(ops, TIF, 100, 70_000) == DATA[70_000:70_100]
     assert read(ops, TIF, 100, len(DATA) - 10) == DATA[-10:]
     assert read(ops, TIF, 100, len(DATA) + 5) == b""
-    assert read(ops, "/.stac/help.md", 3, 1) == b"elp"
+    assert read(ops, "/llms.txt", 5, 2) == b"guide"
     assert read(ops, f"{ITEM}/properties/eo:cloud_cover", 64, 0) == b"12.4\n"
 
 

@@ -2,6 +2,7 @@
 
 - **Status:** Accepted, 2026-12-05; path syntax superseded by [ADR-0002](0002-query-directories.md), 2026-12-05
 - **Decider:** project owner
+- **Update, 2026-12-06:** `/llms.txt` replaced `/.stac/help.md` as the guide in the mount; the decision is unchanged.
 
 ## Context
 

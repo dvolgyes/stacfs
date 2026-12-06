@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from stacfs.invalid import Invalid
 from stacfs.names.encode import encode
+from stacfs.paths.reserved import LLMS
 
 
 @dataclass(frozen=True)
@@ -22,8 +23,8 @@ class Mapped:
         """Return the provider, or why its name or target is refused.
 
         Args:
-            name: The directory name; must be unchanged by ``encode`` and not
-                start with ``.``, ``?``, or ``@``.
+            name: The directory name; must be unchanged by ``encode``, not
+                start with ``.``, ``?``, or ``@``, and not be ``llms.txt``.
             target: The root document.
 
         Returns:
@@ -31,6 +32,8 @@ class Mapped:
         """
         if not name or encode(name) != name or name[0] in ".?@":
             return Invalid(f"provider name {name!r} is not a plain file name")
+        if name == LLMS:
+            return Invalid(f"provider name {name!r} is reserved")
         if not target:
             return Invalid(f"provider {name}: empty target")
         return cls(name, target)

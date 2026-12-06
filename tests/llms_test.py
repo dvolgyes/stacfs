@@ -1,4 +1,4 @@
-"""The examples in ``help.md`` are valid for the parsers they describe."""
+"""The examples in ``llms.txt`` are valid for the parsers they describe."""
 
 import re
 from importlib.resources import files
@@ -9,7 +9,7 @@ from stacfs.invalid import Invalid
 from stacfs.query.body import body
 from stacfs.query.segment import PREFIXES, Segment
 
-HELP = files("stacfs.cli").joinpath("help.md").read_text()
+HELP = files("stacfs.cli").joinpath("llms.txt").read_text()
 QUOTED = re.findall(r"'([^'\n]*\?(?:q|search)=[^'\n]*)'", HELP)
 CODE = re.findall(r"`([^`\n]*\?(?:q|search)=[^`\n]*)`", HELP)
 SEGMENTS = sorted(

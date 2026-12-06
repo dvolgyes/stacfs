@@ -301,15 +301,20 @@ def test_meta_files() -> None:
     log = ErrorLog()
     config = Config(credentials=(Entry("https://own.example/", Header("X", SECRET)),))
     files = meta(config, {}, log, zips=True)
-    assert list(files) == ["config.json", "providers.json", "help.md", "errors.log"]
-    settings = files["config.json"]()
+    assert list(files) == [
+        ("llms.txt",),
+        (".stac", "config.json"),
+        (".stac", "providers.json"),
+        (".stac", "errors.log"),
+    ]
+    settings = files[".stac", "config.json"]()
     assert json.loads(settings)["cdse_zip"] is True
     assert SECRET.encode() not in settings
-    assert json.loads(files["providers.json"]()) == []
-    assert files["help.md"]().startswith(b"# stacfs\n")
-    assert files["errors.log"]() == b""
+    assert json.loads(files[".stac", "providers.json"]()) == []
+    assert files["llms.txt",]().startswith(b"# stacfs\n")
+    assert files[".stac", "errors.log"]() == b""
     log.add("/x", "boom")
-    assert files["errors.log"]().endswith(b"\t/x\tboom\n")
+    assert files[".stac", "errors.log"]().endswith(b"\t/x\tboom\n")
 
 
 class Launched:
@@ -357,7 +362,7 @@ def test_main_mounts_with_defaults(tmp_path: Path, launched: Launched) -> None:
     assert code == 0, output
     [(ops, point, foreground, debug)] = launched.calls
     assert (point, foreground, debug) == (tmp_path / "mnt", True, False)
-    assert [e[0] for e in ops.readdir("/", 0)][2:] == [".stac", *ALL]
+    assert [e[0] for e in ops.readdir("/", 0)][2:] == [".stac", "llms.txt", *ALL]
     assert json.loads(blob(ops, "/.stac/config.json"))["cdse_zip"] is False
     assert not any((tmp_path / "cache" / "mounts").iterdir())
 
@@ -379,6 +384,7 @@ def test_main_flags(tmp_path: Path, launched: Launched) -> None:
     names = [e[0] for e in ops.readdir("/", 0)][2:]
     assert names == [
         ".stac",
+        "llms.txt",
         "copernicus_dataspace",
         "earth_search",
         "nasa_maap",

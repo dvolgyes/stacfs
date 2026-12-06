@@ -23,7 +23,8 @@ def loc(path: str) -> Location:
     ("path", "kind", "parts", "rest"),
     [
         ("/", "object", (), ()),
-        ("/.stac/help.md", "object", (".stac", "help.md"), ()),
+        ("/.stac/errors.log", "object", (".stac", "errors.log"), ()),
+        ("/llms.txt", "object", ("llms.txt",), ()),
         ("/pc", "object", ("pc",), ()),
         (
             "/pc/s2/item/assets/B04/data.tif",
@@ -66,6 +67,9 @@ def test_grammar(
     [
         "/nope",
         "/.stac/a/b",
+        "/llms.txt/x",
+        "/llms.txt/?q=limit=1",
+        "/?q=limit=1/llms.txt",
         "/.stac/?q=limit=1",
         "/pc/s2/item/?q=limit=1",
         "/?q=limit=1/.stac",

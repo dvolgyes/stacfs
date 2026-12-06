@@ -11,7 +11,7 @@ from stacfs.nodes.mount import Mount
 from stacfs.nodes.node import Node
 from stacfs.nodes.provider import provider
 from stacfs.paths.location import Location
-from stacfs.paths.reserved import META
+from stacfs.paths.reserved import LLMS, META
 
 
 def resolve(mount: Mount, location: Location) -> Node:
@@ -43,17 +43,18 @@ def _node(mount: Mount, location: Location) -> Node:
     parts = location.parts
     if not parts:
         return Folder(
-            lambda: [META, *mount.sources],
+            lambda: [META, LLMS, *mount.sources],
             writable=True,
             known=lambda: {
                 META: Folder(tuple),
+                LLMS: Blob(mount.meta[LLMS,]()),
                 **{n: Folder(tuple, writable=True) for n in mount.sources},
             },
         )
-    if parts[0] != META:
+    if parts[0] in mount.sources:
         return provider(mount, parts[0], parts[1:])
-    if len(parts) == 1:
-        return Folder(lambda: list(mount.meta))
-    if len(parts) > 2 or parts[1] not in mount.meta:
+    if parts == (META,):
+        return Folder(lambda: [p[1] for p in mount.meta if p[0] == META])
+    if parts not in mount.meta:
         raise StacError(ENOENT, "")
-    return Blob(mount.meta[parts[1]]())
+    return Blob(mount.meta[parts]())

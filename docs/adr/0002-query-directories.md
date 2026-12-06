@@ -2,6 +2,7 @@
 
 - **Status:** Accepted, 2026-12-05
 - **Decider:** project owner
+- **Update, 2026-12-06:** `/llms.txt` replaced `/.stac/help.md` as the guide in the mount; the decision is unchanged.
 - **Supersedes:** the path syntax of [ADR-0001](0001-query-interface.md) (`q/…` and `search/{name}/query.json`).
   The decision of ADR-0001 to accept a stateless path form and a written JSON form stays in force.
 

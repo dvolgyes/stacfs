@@ -145,10 +145,10 @@ Dependency rules:
 
 ```
 /
+├── llms.txt                   how the mount works, for agents: layout, reads, VRTs, queries, paging, errors
 ├── .stac/
 │   ├── config.json            resolved config, secrets redacted (§9.5)
 │   ├── providers.json         providers, their source and kind, connection status
-│   ├── help.md                path grammar, query keys, shell quoting, write rules, paging, duplicates across providers
 │   └── errors.log             last N errors (D12)
 ├── ?q=EXPR/                   query directory over all providers (§6)
 └── {provider}/                built-in or mapped provider (§3.1)
@@ -257,7 +257,7 @@ Providers come from three sources:
 
 Rules:
 
-- A provider name must be unchanged by `encode` (§4.2) and must not start with `.`, `?`, or `@`.
+- A provider name must be unchanged by `encode` (§4.2), must not start with `.`, `?`, or `@`, and must not be `llms.txt`.
   Names are case-sensitive; built-in names are lowercase.
 - Two enabled providers with the same name stop the mount with an error.
   This includes a mapped provider that has the name of an enabled built-in provider.
@@ -476,7 +476,7 @@ Without `sortby`, results are concatenated in provider-name order.
 A provider that fails makes the state `partial`; `status.json` lists the failure per provider.
 Results from different providers are not deduplicated.
 One acquisition can appear under several providers with different item IDs, for example Planetary Computer `S2B_MSIL2A_20260614T101559_R065_T33UUU_20260614T122401` and Copernicus Data Space `S2B_MSIL2A_20260614T101559_N0512_R065_T33UUU_20260614T122401` (the processing baseline `N0512` is only in the second).
-`help.md` says this, and recommends `collections=` or a provider-scope query when one copy is enough.
+`/llms.txt` says this, and recommends `collections=` or a provider-scope query when one copy is enough.
 
 ### 5.6 Page directories (D31)
 
@@ -519,7 +519,7 @@ Example: `/{p}/{coll}/@page/0007/{id}` links to `../../{id}`, which the collecti
   The kernel sets no FUSE request timeout on the development machine (`/proc/sys/fs/fuse/default_request_timeout` and `max_request_timeout` are 0); a caller's own timeout, such as an agent tool limit, can end the command first.
   When the target is further, the lookup fails with `EIO`, the error log names the furthest reached page, and the reached pages stay.
   A repeated lookup continues from there.
-  `help.md` recommends `@next` or a narrower query instead of a jump.
+  `/llms.txt` recommends `@next` or a narrower query instead of a jump.
 - A lookup of a page after the last page resolves to `ENOENT`.
 
 **Listing `@page/`.**
@@ -622,7 +622,7 @@ Only written-form directories (§6.3) can therefore be registered and listed.
 Query paths must be quoted in shells.
 zsh (default option `NOMATCH`) refuses an unquoted word with `?` that matches no listed name, and the request never reaches stacfs; bash passes such a word unchanged (observed 2026-12-05).
 An unquoted `&` ends the shell command.
-`help.md` gives quoted examples.
+`/llms.txt` gives quoted examples.
 Python, GDAL, and rasterio take the path as given.
 
 Example:
@@ -668,7 +668,7 @@ A name-only segment without a registry entry resolves to `ENOENT`.
 The effective filter of a written-form directory is the written body AND all enclosing query segments (§6.5).
 
 Supported write commands: `cat > filter.json`, `echo '…' > filter.json`, `tee filter.json`, Python `open(…, "w")`.
-Editors that save through a temporary file and `rename` are not supported; `help.md` says so.
+Editors that save through a temporary file and `rename` are not supported; `/llms.txt` says so.
 
 Many shells ignore errors from `close()`; Python reports the `EINVAL` (observed 2026-12-05).
 `status.json` is therefore the authoritative place for validation and execution errors.
@@ -770,7 +770,7 @@ Example, with an illustrative key form `IMG_DATA_Band_B04_10m_Tile1_Data` → `B
 
 ```yaml
 asset_names:
-  - match: {provider: cdse, collection: sentinel-2-*}
+  - match: {provider: copernicus_dataspace, collection: sentinel-2-*}
     rules:
       - key: IMG_DATA_Band_(?P<band>B\d[0-9A])_(?P<res>\d+)m_.*
         name: '{band}_{res}m.{ext}'
@@ -896,7 +896,7 @@ Rows come from the built-in provider records (§3.1) and the config; catalog dat
 
 ```yaml
 asset_bands:
-  - match: {provider: mpc, collection: sentinel-2-l2a}
+  - match: {provider: ms_planetary_computer, collection: sentinel-2-l2a}
     rules:
       - key: B0[1-9]|B1[0-2]|B8A|AOT|WVP
         bands: [{data_type: uint16, nodata: 0}]
@@ -1289,7 +1289,7 @@ Requirements on any transport, observed on real providers (§19.1):
 | Risk | Disposition | Owner |
 | -- | -- | -- |
 | Catalog text steers the agent (prompt injection). | Not preventable by a filesystem. Impact is limited by R3. | Operator of the agent |
-| Secrets inside non-`href` JSON fields. | Not redacted. | Catalog provider; documented in `help.md` |
+| Secrets inside non-`href` JSON fields. | Not redacted. | Catalog provider; documented in `/llms.txt` |
 | Agent copies data out through its other tools. | Out of scope. | Operator of the agent |
 | DNS rebinding, if a transport cannot check the connected address (§9.4 check 2). | Open until P1.5. | Project owner |
 | An `s3://` href names a bucket of a non-AWS S3 service. Copernicus Data Space hrefs are `s3://eodata/…` on `eodata.dataspace.copernicus.eu`; an AWS bucket named `eodata` also exists and belongs to someone else. | Reduced: with the D30 login, Copernicus Data Space data is read through the OData alternate, not through `s3://`. Open for CDSE S3 keys: stacfs must take the endpoint from the asset's `storage:schemes` or from the provider record, and never read a non-AWS bucket from AWS. | Project owner |
@@ -1592,7 +1592,7 @@ These parts are superseded:
 | §8 "kernel page cache makes repeat reads free" | §11 (holds only with `auto_cache` and stable `st_mtime`) |
 | §10.2 `:` → `__` mapping ("colons are not valid in filenames") | §4.2 (colons are valid on Linux) |
 | §10.3 browse tiles | §16 |
-| `.help` files in every directory | `/.stac/help.md` |
+| `.help` files in every directory | `/llms.txt` |
 
 ---
 

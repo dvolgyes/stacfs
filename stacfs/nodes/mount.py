@@ -18,7 +18,8 @@ class Mount:
     :ivar sources: Provider directory name to provider.
     :ivar names: Encodes and decodes catalog names.
     :ivar reader: Reads asset data.
-    :ivar meta: File name in ``/.stac`` to its content producer.
+    :ivar meta: Path of a mount file (``/llms.txt``, ``/.stac/*``) to its content
+        producer.
     :ivar log: The error log of the mount (D12).
     :ivar results: The result sets of queries and collection listings (§5).
     :ivar queries: The registered written-form query directories (§6.3).
@@ -27,7 +28,7 @@ class Mount:
     sources: Mapping[str, Source]
     names: Names
     reader: Reader
-    meta: Mapping[str, Callable[[], bytes]]
+    meta: Mapping[tuple[str, ...], Callable[[], bytes]]
     log: ErrorLog
     results: Results
     queries: Queries

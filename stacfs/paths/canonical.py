@@ -1,7 +1,7 @@
 """The grammar of paths without query segments (§3, §4.1)."""
 
 from stacfs.paths.paged import paged
-from stacfs.paths.reserved import META, NEXT, PAGES
+from stacfs.paths.reserved import LLMS, META, NEXT, PAGES
 
 
 def canonical(raw: tuple[str, ...], providers: frozenset[str]) -> bool:
@@ -11,6 +11,8 @@ def canonical(raw: tuple[str, ...], providers: frozenset[str]) -> bool:
     """
     if not raw:
         return True
+    if raw[0] == LLMS:
+        return len(raw) == 1
     if raw[0] == META:
         return len(raw) <= 2
     if raw[0] not in providers:

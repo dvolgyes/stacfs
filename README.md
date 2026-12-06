@@ -40,7 +40,7 @@ In another shell:
 
 ```sh
 ls ~/stac
-cat ~/stac/.stac/help.md
+cat ~/stac/llms.txt
 cd ~/stac/earth_search/sentinel-2-l2a
 ls | head
 cat '?q=bbox=13.2,52.4,13.6,52.6&datetime=2024-06-01..2024-08-31&eo:cloud_cover@lt=20&limit=5/results.tsv'
@@ -54,7 +54,7 @@ Always quote query paths: an unquoted `?` or `&` changes the meaning of the comm
 ## Layout
 
 ```
-/.stac/help.md                    paths, query syntax, paging, errors
+/llms.txt                         how the mount works: layout, reads, VRTs, queries, errors
 /.stac/providers.json             providers and their status
 /.stac/errors.log                 the last 100 errors
 /{provider}/catalog.json
@@ -70,7 +70,7 @@ Always quote query paths: an unquoted `?` or `&` changes the meaning of the comm
 
 A query directory holds the matching items and the files `filter.json`, `status.json`, `count.txt`, `context.json`, `results.tsv`, and `results.geojson`.
 You can also write a STAC item-search body to `filter.json` in a directory that you create with `mkdir '?q=NAME'`.
-`/.stac/help.md` in the mount gives the full syntax.
+`/llms.txt` in the mount gives the full syntax.
 
 ## Providers
 

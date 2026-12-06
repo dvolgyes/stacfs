@@ -1,5 +1,6 @@
 """Shared fakes: a two-provider mount over in-memory backends and helpers to walk it."""
 
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -25,6 +26,7 @@ from stacfs.nodes.packed import Packed
 from stacfs.nodes.resolve import resolve
 from stacfs.nodes.source import Source
 from stacfs.paths.parse import parse
+from stacfs.paths.reserved import LLMS, META
 from stacfs.products.tree import Lister
 from stacfs.providers.spec import Spec
 from stacfs.query.model import Query
@@ -150,7 +152,10 @@ def make(tmp_path: Path, *, zips: bool = False, remote: Remote | None = None) ->
         ),
         "nbs": Source(Spec("nbs", "https://y/", titles=True), Backend()),
     }
-    meta = {"help.md": lambda: b"help\n"}
+    meta: dict[tuple[str, ...], Callable[[], bytes]] = {
+        (LLMS,): lambda: b"# guide\n",
+        (META, "errors.log"): bytes,
+    }
     results = Results(Search(), ttl=60.0)
     return Mount(sources, Names(), reader, meta, ErrorLog(), results, Queries(most=3))
 

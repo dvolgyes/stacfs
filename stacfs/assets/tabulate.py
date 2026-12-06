@@ -5,6 +5,7 @@ from collections.abc import Mapping, Sequence
 from stacfs.assets.named import named
 from stacfs.assets.ondemand import ondemand
 from stacfs.assets.rule import Rule
+from stacfs.assets.service import service
 from stacfs.assets.table import Table
 
 
@@ -66,7 +67,11 @@ def _shown(
 ) -> dict[str, Mapping[str, object]]:
     if not isinstance(assets, Mapping):
         return {}
-    found = {str(k): a for k, a in assets.items() if isinstance(a, Mapping) and str(k)}
+    found = {
+        str(k): a
+        for k, a in assets.items()
+        if isinstance(a, Mapping) and str(k) and not service(a)
+    }
     if zips:
         return found
     return {k: a for k, a in found.items() if not ondemand(provider, a.get("href"))}

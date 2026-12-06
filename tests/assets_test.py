@@ -149,6 +149,25 @@ def test_table_hides_zips_and_drops_shared_names() -> None:
 
 
 @pytest.mark.parametrize(
+    ("roles", "shown"),
+    [
+        (["tiles"], False),
+        (["data", "tiles"], False),
+        (["overview"], True),
+        (["tile"], True),
+        ("tiles", True),
+        (None, True),
+    ],
+)
+def test_tile_services_are_hidden(roles: object, shown: bool) -> None:
+    assets = {"tilejson": {"href": "https://x/tilejson.json", "roles": roles}}
+    table = tabulate(assets, (), WHERE, zips=True)
+    assert (table.keys, dict(table.files)) == (
+        (("tilejson",), {"tilejson.json": "tilejson"}) if shown else ((), {})
+    )
+
+
+@pytest.mark.parametrize(
     ("packed", "unzip", "folders", "files"),
     [
         (None, False, {}, {"Product.zip": "Product", "x.zip": "x", "b.jp2": "b"}),

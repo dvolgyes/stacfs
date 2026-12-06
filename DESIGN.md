@@ -53,6 +53,7 @@ Decision states used in this document:
 | D35 | Disk caches live under the XDG cache directory, `$XDG_CACHE_HOME/stacfs` (default `~/.cache/stacfs`), in one directory per mount that unmount removes. | DECIDED (XDG cache directory); ADOPTED (`--cache-dir`, mode `0700` and ownership checks, one directory per mount, `flock` cleanup of directories left by killed mounts) | §13 |
 | D36 | The Copernicus Data Space product zips that the server assembles per request are hidden by default. `--cdse-zip` shows them; `--no-cdse-zip` hides them and is the default. Hidden means not listed and not resolvable (`ENOENT`). | DECIDED (hidden by default, flag pair); ADOPTED (which assets are on-demand zips) | §8.7 |
 | D37 | mfusepy 3.2.0 is vendored in `stacfs/_vendor/` with local changes: it loads libfuse 3 when installed, else libfuse 2, and it sends complete attributes with directory entries (`READDIRPLUS`) when the operations set `use_readdir_plus` and libfuse is 3.17.1 or newer. It adds `fuse_invalidate_path`, valid only inside a callback. The hooks skip the folder. | DECIDED (vendor, hooks skip it, readdirplus); ADOPTED (libfuse 3 first) | §10, §11 |
+| D38 | Assets with the `tiles` role are hidden: they describe a tile server, not data of the item. The Planetary Computer `tilejson` asset answers `HEAD` with 405 and a range read with 502. Hidden means not listed and not resolvable (`ENOENT`); `item.json` keeps them. | DECIDED | §8.1 |
 
 ---
 
@@ -745,6 +746,8 @@ Each asset has two data files with the same bytes:
 
 - `{name}.{ext}` in the item directory, for example `B04.tif`: the name for agents and tools;
 - `assets/{key}/data.{ext}`: always present, independent of rename rules and name conflicts.
+
+An asset with the `tiles` role has neither data file, and no `assets/{key}/` directory (D38).
 
 A data file is a byte-exact proxy of the remote object.
 A FUSE `read(offset, size)` maps to a ranged read of the same bytes.

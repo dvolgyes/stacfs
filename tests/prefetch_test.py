@@ -1,4 +1,4 @@
-"""Background prefetch of the next block for sequential reads (§8.4)."""
+"""Background prefetch for sequential reads: the next block, then 8 MiB windows (§8.4)."""
 
 from collections.abc import Callable
 from pathlib import Path
@@ -11,7 +11,7 @@ from stacfs.net.sink import Sink
 from stacfs.net.window import Window
 
 URL = "https://data.example/c.tif"
-DATA = (bytes(range(251)) * (40 * BLOCK // 251 + 1))[: 40 * BLOCK]
+DATA = (bytes(range(251)) * (80 * BLOCK // 251 + 1))[: 80 * BLOCK]
 TAIL = BLOCK - 4096
 
 type Job = Callable[[], None]
@@ -23,11 +23,13 @@ class Store:
     reads: list[Window]
     ahead: list[Window]
     ranges: bool
+    tap: Callable[[int], object]
 
     def __init__(self, *, ranges: bool = True) -> None:
         self.reads = []
         self.ahead = []
         self.ranges = ranges
+        self.tap = lambda done: None
 
     def read(self, url: str, window: Window) -> bytes | None:
         self.reads.append(window)
@@ -51,7 +53,15 @@ class Store:
             assert background
             self.ahead.append(window)
         data = DATA[window.start : window.stop]
-        return sum(sink(data[i : i + 16384]) for i in range(0, len(data), 16384))
+        done = 0
+        for i in range(0, len(data), 16384):
+            chunk = data[i : i + 16384]
+            taken = sink(chunk)
+            done += taken
+            self.tap(done)
+            if taken < len(chunk):
+                break
+        return done
 
 
 class Clock:
@@ -259,3 +269,98 @@ def test_unread_prefetched_blocks_stay_within_a_quarter_of_the_cache(
     tail(r, 32, handle=10)
     held.flush()
     assert store.ahead[4:] == [Window(33 * BLOCK, 34 * BLOCK)]
+
+
+def sequence(r: Reader, blocks: range, handle: int = 1) -> None:
+    for block in blocks:
+        tail(r, block, handle=handle)
+
+
+def single(blocks: range) -> list[Window]:
+    return [Window(i * BLOCK, (i + 1) * BLOCK) for i in blocks]
+
+
+def test_eight_consecutive_blocks_fetch_eight_mib_ahead(tmp_path: Path) -> None:
+    store = Store()
+    r = reader(tmp_path, store)
+    r.opened(1, URL)
+    sequence(r, range(8))
+    assert store.ahead == [*single(range(3, 8)), Window(8 * BLOCK, 40 * BLOCK)]
+    store.reads.clear()
+    sequence(r, range(8, 24))
+    assert not store.reads
+    assert store.ahead[-1] == Window(8 * BLOCK, 40 * BLOCK)
+    tail(r, 24)
+    assert store.ahead[-1] == Window(40 * BLOCK, 72 * BLOCK)
+
+
+def test_a_jump_stops_the_windows(tmp_path: Path) -> None:
+    store = Store()
+    r = reader(tmp_path, store)
+    r.opened(1, URL)
+    sequence(r, range(8))
+    count = len(store.ahead)
+    sequence(r, range(50, 52))
+    assert len(store.ahead) == count
+
+
+def test_a_window_stays_within_the_budget(tmp_path: Path) -> None:
+    store = Store()
+    r = reader(tmp_path, store, cache=64 * BLOCK)
+    r.opened(1, URL)
+    sequence(r, range(8))
+    assert store.ahead[-1] == Window(8 * BLOCK, 24 * BLOCK)
+
+
+def test_closing_the_last_handle_stops_a_window_at_a_block_border(
+    tmp_path: Path,
+) -> None:
+    store = Store()
+    r = reader(tmp_path, store)
+    r.opened(1, URL)
+    store.tap = lambda done: done == 2 * BLOCK and r.release(1)
+    sequence(r, range(8))
+    store.reads.clear()
+    tail(r, 9, handle=2)
+    assert not store.reads
+    tail(r, 10, handle=2)
+    assert store.reads == [Window(10 * BLOCK, 11 * BLOCK)]
+
+
+def test_another_open_handle_keeps_a_window_going(tmp_path: Path) -> None:
+    store = Store()
+    r = reader(tmp_path, store)
+    r.opened(1, URL)
+    r.opened(2, URL)
+    store.tap = lambda done: done == 2 * BLOCK and r.release(2)
+    sequence(r, range(8))
+    store.reads.clear()
+    tail(r, 39, handle=3)
+    assert not store.reads
+
+
+def test_a_window_of_a_closed_file_is_not_sent(tmp_path: Path) -> None:
+    store = Store()
+    held = Held()
+    r = reader(tmp_path, store, run=held)
+    r.opened(1, URL)
+    sequence(r, range(8))
+    r.release(1)
+    held.flush()
+    assert Window(8 * BLOCK, 40 * BLOCK) not in store.ahead
+
+
+def test_a_closed_file_finishes_a_window_with_at_most_one_mib_left(
+    tmp_path: Path,
+) -> None:
+    store = Store()
+    held = Held()
+    r = reader(tmp_path, store, run=held)
+    r.opened(1, URL)
+    sequence(r, range(68, 76))
+    r.release(1)
+    held.flush()
+    assert store.ahead[-1] == Window(76 * BLOCK, 80 * BLOCK)
+    store.reads.clear()
+    sequence(r, range(76, 80), handle=2)
+    assert not store.reads

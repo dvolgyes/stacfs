@@ -6,7 +6,6 @@ from typing import Literal
 
 from stacfs.cache.bound import Bound
 from stacfs.cache.memo import Memo
-from stacfs.data.ahead import Stream
 from stacfs.data.blocks import Blocks
 from stacfs.data.cached import cached
 from stacfs.data.pool import Job
@@ -31,8 +30,7 @@ class Reader:
     :ivar _spool: The disk spool.
     :ivar _sizes: The object sizes.
     :ivar _access: URL to its strategy.
-    :ivar _streams: URL to the window of its last read, for read-ahead.
-    :ivar _ahead: Fetches the next block in the background.
+    :ivar _ahead: Fetches ahead in the background for sequential reads.
     """
 
     _remote: Remote
@@ -40,7 +38,6 @@ class Reader:
     _spool: Spool
     _sizes: Sizes
     _access: Memo[str, Access]
-    _streams: Memo[str, Stream]
     _ahead: Prefetch
 
     def __init__(
@@ -65,7 +62,7 @@ class Reader:
             failed: Seconds a failed size request other than ``ENOENT``
                 stays known.
             workers: The most sibling size requests at once.
-            clock: Monotonic seconds, for the lifetimes and read-ahead.
+            clock: Monotonic seconds, for the lifetimes and prefetch.
             run: Starts a prefetch job in the background; ``None`` turns
                 prefetch off.
         """
@@ -82,7 +79,6 @@ class Reader:
             workers=workers,
             clock=clock,
         )
-        self._streams = Memo(Bound(ttl=ttl, items=1024), clock=clock)
         self._ahead = Prefetch(blocks, remote, run, clock=clock)
 
     def size(
@@ -125,8 +121,12 @@ class Reader:
         """Drop the waiting sibling size requests."""
         self._sizes.close()
 
+    def opened(self, handle: int, url: str) -> None:
+        """Record that the file handle ``handle`` reads ``url``, for prefetch."""
+        self._ahead.opened(handle, url)
+
     def release(self, handle: int) -> None:
-        """Forget the read pattern of a closed file handle."""
+        """Forget a closed file handle; prefetch of its URL stops when no handle reads it."""
         self._ahead.release(handle)
 
     def strategy(self, url: str) -> Access | None:
@@ -178,13 +178,8 @@ class Reader:
         found = self._access.find(url)
         known = found[0] if found else None
         if known != "spool":
-            last = self._streams.find(url)
-            fetch, stream = (
-                last[0].follow(window, total) if last else (window, Stream(window))
-            )
-            self._streams.put(url, stream)
             data = cached(
-                self._blocks, url, fetch, total, lambda w: self._remote.read(url, w)
+                self._blocks, url, window, total, lambda w: self._remote.read(url, w)
             )
             if data is not None and known is None:
                 self._access.put(url, "range")

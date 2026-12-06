@@ -146,12 +146,13 @@ def make(
     zips: bool = False,
     remote: Remote | None = None,
     run: Callable[[Callable[[], None]], None] | None = None,
+    cache: int = 1 << 20,
 ) -> Mount:
     """Build a mount with providers ``cdse`` (an API) and ``nbs`` (titled folders)."""
     remote = remote or Remote()
     reader = Reader(
         remote,
-        Blocks.sized(1 << 20),
+        Blocks.sized(cache),
         Spool(tmp_path, remote, size=1 << 20, largest=1 << 20),
         ttl=60.0,
         run=run,

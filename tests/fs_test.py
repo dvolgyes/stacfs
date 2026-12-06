@@ -2,6 +2,7 @@
 
 import os
 import stat as st
+from collections.abc import Callable
 from errno import EACCES, EBADF, EINVAL, EIO, EISDIR, ENOENT, ENOTDIR, EROFS
 from pathlib import Path
 
@@ -124,9 +125,9 @@ def test_reads(ops: Stacfs) -> None:
 
 
 class Long(Remote):
-    """Serves five blocks; records background windows."""
+    """Serves sixteen blocks; records background windows."""
 
-    data = bytes(5 * BLOCK)
+    data = bytes(16 * BLOCK)
     ahead: list[Window]
 
     def __init__(self) -> None:
@@ -161,6 +162,31 @@ def test_sequential_reads_of_one_handle_fetch_the_next_block(tmp_path: Path) -> 
         ops.read(None, 4096, (block + 1) * BLOCK - 4096, fh)
     ops.release(None, fh)
     assert remote.ahead == [Window(3 * BLOCK, 4 * BLOCK)]
+
+
+def read_eight_blocks(ops: Stacfs, fh: int) -> None:
+    for block in range(8):
+        ops.read(None, 4096, (block + 1) * BLOCK - 4096, fh)
+
+
+def test_an_open_file_fetches_a_long_window(tmp_path: Path) -> None:
+    remote = Long()
+    ops = build(make(tmp_path, remote=remote, run=lambda job: job(), cache=64 * BLOCK))
+    fh = ops.open(f"{ITEM}/B08.jp2", os.O_RDONLY)
+    read_eight_blocks(ops, fh)
+    assert remote.ahead[-1] == Window(8 * BLOCK, 16 * BLOCK)
+
+
+def test_a_closed_file_drops_its_long_window(tmp_path: Path) -> None:
+    remote = Long()
+    jobs: list[Callable[[], None]] = []
+    ops = build(make(tmp_path, remote=remote, run=jobs.append, cache=64 * BLOCK))
+    fh = ops.open(f"{ITEM}/B08.jp2", os.O_RDONLY)
+    read_eight_blocks(ops, fh)
+    ops.release(None, fh)
+    for job in jobs:
+        job()
+    assert Window(8 * BLOCK, 16 * BLOCK) not in remote.ahead
 
 
 def test_getattr_by_handle(ops: Stacfs) -> None:

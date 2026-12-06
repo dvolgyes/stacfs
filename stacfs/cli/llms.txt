@@ -181,13 +181,15 @@ The `access` file of an asset tells the strategy, once the first read or size re
 - Ranged reads are aligned to 256 KiB blocks, and blocks are cached (128 MiB per mount, least recently used first out).
   Every file reports this block size as `st_blksize` (`stat -c %o` prints 262144), so a read of a whole block wastes no bytes.
   Repeated small reads of the same region send no new request.
-- A sequential read of one file (each read starting where the previous one ended) is detected: from the third sequential read on, one request fetches 4, 8, 16, … read lengths ahead, at most 8 MiB.
+- Each open file handle gets data fetched ahead in the background when it reads in sequence.
+  Each read counts only the 256 KiB block in which it starts, and each step must come at most 10 s after the one before.
+  After reads that start in 3 consecutive blocks, a read that ends in the second half of a block starts the fetch of the next block.
+  After 8 consecutive blocks (2 MiB), one request fetches up to 8 MiB ahead, and the next 8 MiB starts while 4 MiB of fetched data is still ahead of the reader.
   `cp`, `cat`, and `shutil.copyfile` therefore run near the network bandwidth.
-- Each open file handle also gets the next block fetched in the background, after its reads start in 3 consecutive 256 KiB blocks.
-  Each read counts only the block in which it starts, and each step must come at most 10 s after the one before.
-  Then a read that ends in the second half of a block starts the fetch of the next block.
-  A reader slower than about 25 KB/s gets no background fetch.
+- A reader slower than about 25 KB/s gets no background fetch.
   Background fetches never delay a read that waits, and unread prefetched blocks use at most a quarter of the block cache.
+- Closing the last open handle of a file stops its background fetch at the next 256 KiB block, unless at most 1 MiB is left.
+  Close a file that you stop reading, so that its background fetch stops too.
 - Scattered reads, such as the header and tile reads of a COG, fetch only their own blocks.
 
 **What to use.**

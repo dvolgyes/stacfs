@@ -223,7 +223,10 @@ class Stacfs(Surface):
                     node.url, node.total, node.member, label=node.label
                 )
                 return self._handles.add(Held(node, number, hold))
-            return self._handles.add((node, number))
+            handle = self._handles.add((node, number))
+            if isinstance(node, Payload):
+                self._mount.reader.opened(handle, node.url)
+            return handle
 
     def read(self, path: str | None, size: int, offset: int, fh: int) -> bytes:
         """Return bytes of an open file.

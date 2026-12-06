@@ -848,15 +848,8 @@ Block size and cache size are calibrated by measurement (§19).
 
 Kernel readahead cannot grow beyond the kernel's own limit (`max_readahead`, 128 KiB here; the INIT reply can only lower it), and the kernel sends reads of at most 256 KiB.
 Over a link with a long round trip, a copy is then bound by latency, not by bandwidth.
-stacfs therefore fetches ahead for sequential reads of one object (`stacfs/data/ahead.py`):
-
-- A read that starts in the window last fetched for the object, or right after it, is sequential.
-- From the third sequential read in a row on, one request fetches 4, 8, 16, … read lengths, at most 8 MiB, into the block cache.
-- A read inside the last window fetches only its own missing blocks.
-- Any other read starts over and fetches only its own blocks.
-  Scattered reads, such as COG header and tile reads, therefore fetch no extra bytes.
-
-stacfs also prefetches the next block in the background for each open file handle (`stacfs/data/prefetch.py`):
+stacfs therefore fetches ahead in the background for sequential reads of each open file handle (`stacfs/data/prefetch.py`).
+A read itself fetches only its own missing blocks, so scattered reads, such as COG header and tile reads, fetch no extra bytes.
 
 - Each read counts only the block in which it starts.
   Reads of one handle that start in 3 consecutive blocks turn prefetch on.
@@ -865,11 +858,18 @@ stacfs also prefetches the next block in the background for each open file handl
   A reader slower than about 25 KB/s (one block in 10 s) therefore gets no prefetch.
 - Repeated reads that start in the same block neither count nor reset; a read that starts in any other block resets.
 - When prefetch is on, a read whose last byte is in the second half of its block starts a background job for the next block, if that block is inside the object and neither cached nor being fetched.
+- From reads that start in 8 consecutive blocks (2 MiB) on, one background request fetches a window of up to 32 blocks (8 MiB) after the last block prefetched for the handle.
+  The next window starts when fewer than 16 prefetched blocks lie ahead of the read, so the reader never waits for a window that it could have started earlier.
+  Blocks that are cached or being fetched are left out; a window spans from its first to its last missing block.
+- Each block of a window goes into the block cache as soon as it is complete, so a read waits for its block, not for the whole window.
+- stacfs counts the open file handles of each object.
+  When the last one closes, a running window stops at its next block border, unless at most 1 MiB of it is left; the rest of the reply is then not read, and the connection closes (§9.4).
+  A window whose object has no open handle when its job starts is not sent, unless it is at most 1 MiB.
 - Only objects with the `range` strategy get prefetch.
 - The job claims its block (§13) only when a worker starts it.
   A queued job whose block a read has fetched does nothing, and a read never waits for a queued job.
   A failed job leaves the block missing, so the next read fetches it.
-- Prefetched blocks that no read has used yet take at most a quarter of the block cache; while this budget is full, no new prefetch starts.
+- Prefetched blocks that no read has used yet take at most a quarter of the block cache; while this budget is full, no new prefetch starts, and a window is cut to the room that is left.
   A block leaves the budget at its first read, or when the cache evicts it.
 - Four `stacfs-ahead` workers run the jobs; unmount drops the waiting jobs.
 - A prefetch waits for a host slot (§9.4) while a normal request waits for one, so it never delays a read that a caller waits for.
@@ -1520,7 +1520,7 @@ The backend logic will be replaced later; that replacement reopens the reuse que
 - Single-flight loading (§13) prevents duplicate fetches.
 - Global queries use a bounded `ThreadPoolExecutor`.
 - Sibling size requests (§8.3) use a bounded `ThreadPoolExecutor` with `max_connections_per_host` workers; unmount drops the waiting requests.
-- Next-block prefetch (§8.4) uses 4 background workers; unmount drops the waiting jobs.
+- Prefetch (§8.4) uses 4 background workers; unmount drops the waiting jobs.
 - Zip extraction uses one thread per zip with a running stream, at most `max_zip_products`; `read` callbacks wait on a per-member event (§8.7).
 - The transport limits connections per host.
 - `nothreads=True` is a debugging option only.

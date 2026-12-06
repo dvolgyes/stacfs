@@ -1,4 +1,4 @@
-"""A real kernel mount: listings with attributes change no result and spare lookups (§11)."""
+"""A real kernel mount: listings with attributes spare lookups (§11), and lookups run in parallel (§15)."""
 
 import json
 import os
@@ -34,6 +34,8 @@ pytestmark = [
 type Row = tuple[str, ...]
 
 SHORT = {"limit": 1}
+SLOW = "slow-"
+PAUSE = 0.5
 LONG = {"limit": 22, "sortby": [{"field": "datetime", "direction": "desc"}]}
 
 
@@ -68,14 +70,23 @@ class Plain(Recording):
     use_readdir_plus = False
 
 
-def main(mountpoint: str, plus: str, log: str) -> None:
-    """Serve the fake tree at ``mountpoint`` until unmount.
+class Slow(Recording):
+    """Answers each ``getattr`` of a name that starts with ``slow-`` after :data:`PAUSE` seconds."""
 
-    ``plus`` is ``1`` to send attributes with listings and ``0`` not to.
-    """
+    def getattr(self, path: str | None, fh: int | None) -> dict[str, int]:
+        """Wait for a slow name, then answer as the mount does."""
+        if Path(path or "/").name.startswith(SLOW):
+            time.sleep(PAUSE)
+        return super().getattr(path, fh)
+
+
+KINDS = {"plus": Recording, "plain": Plain, "slow": Slow}
+
+
+def main(mountpoint: str, kind: str, log: str) -> None:
+    """Serve the fake tree at ``mountpoint`` with the operations named ``kind`` until unmount."""
     with tempfile.TemporaryDirectory() as tmp:
-        kind = Recording if plus == "1" else Plain
-        ops = kind(
+        ops = KINDS[kind](
             make(Path(tmp)),
             owner=(os.getuid(), os.getgid()),
             mtime=7,
@@ -87,15 +98,15 @@ def main(mountpoint: str, plus: str, log: str) -> None:
 
 
 @contextmanager
-def mounted(base: Path, *, plus: bool) -> Generator[Path]:
-    """Mount the fake tree below ``base``; unmount at exit.
+def mounted(base: Path, *, kind: str = "plus") -> Generator[Path]:
+    """Mount the fake tree below ``base`` with the operations named ``kind``; unmount at exit.
 
     The ``getattr`` paths go to ``base / "getattr.log"`` at unmount.
     """
     mnt, log = base / "mnt", base / "getattr.log"
     mnt.mkdir(parents=True)
     code = "import sys; from tests.mount_test import main; main(*sys.argv[1:])"
-    args = [sys.executable, "-c", code, str(mnt), str(int(plus)), str(log)]
+    args = [sys.executable, "-c", code, str(mnt), kind, str(log)]
     proc = subprocess.Popen(args, cwd=ROOT, stderr=subprocess.DEVNULL)
     try:
         ready(mnt, proc)
@@ -105,9 +116,9 @@ def mounted(base: Path, *, plus: bool) -> Generator[Path]:
         proc.wait(timeout=10)
 
 
-def serve(base: Path, *, plus: bool) -> Walk:
+def serve(base: Path, kind: str) -> Walk:
     """Mount the fake tree below ``base``, walk it, and unmount."""
-    with mounted(base, plus=plus) as mnt:
+    with mounted(base, kind=kind) as mnt:
         rows = dict(walk(mnt))
     return Walk(rows, (base / "getattr.log").read_text().splitlines())
 
@@ -151,8 +162,8 @@ def walk(mnt: Path) -> Iterator[tuple[str, Row]]:
 def walks(tmp_path_factory: pytest.TempPathFactory) -> tuple[Walk, Walk]:
     base = tmp_path_factory.mktemp("mount")
     with ThreadPoolExecutor(2) as pool:
-        plus = pool.submit(serve, base / "plus", plus=True)
-        plain = pool.submit(serve, base / "plain", plus=False)
+        plus = pool.submit(serve, base / "plus", "plus")
+        plain = pool.submit(serve, base / "plain", "plain")
         return plus.result(), plain.result()
 
 
@@ -186,7 +197,7 @@ def test_each_entry_is_looked_up_at_most_once(walks: tuple[Walk, Walk]) -> None:
 
 def test_a_rewritten_filter_is_seen_at_once(tmp_path: Path) -> None:
     """A ``stat`` after a read caches fresh attributes; the rewrite must drop them."""
-    with mounted(tmp_path, plus=True) as mnt:
+    with mounted(tmp_path) as mnt:
         mine = mnt / "cdse" / "a%2Fb" / "?q=mine"
         mine.mkdir()
         seen = []
@@ -195,3 +206,14 @@ def test_a_rewritten_filter_is_seen_at_once(tmp_path: Path) -> None:
             seen.append(json.loads((mine / "status.json").read_bytes())["effective"])
             (mine / "status.json").stat()
     assert [e["limit"] for e in seen] == [1, 22]
+
+
+def test_lookups_in_one_directory_run_in_parallel(tmp_path: Path) -> None:
+    with mounted(tmp_path, kind="slow") as mnt:
+        names = [mnt / f"{SLOW}{i}" for i in range(8)]
+        began = time.monotonic()
+        with ThreadPoolExecutor(len(names)) as pool:
+            found = list(pool.map(os.path.lexists, names))
+        spent = time.monotonic() - began
+    assert not any(found)
+    assert spent < 3 * PAUSE

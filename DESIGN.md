@@ -1537,8 +1537,12 @@ The backend logic will be replaced later; that replacement reopens the reuse que
 
 ## 15. Concurrency
 
-- libfuse calls callbacks from several threads.
+- libfuse calls callbacks from several threads, at most 10 at once (its default `max_threads`; 16 parallel readers on MPC reached 10 requests at once, 2026-12-06).
   Every shared structure (caches, registries, handle table, clients) is thread-safe.
+- The mount asks the kernel for `PARALLEL_DIROPS` at init, so lookups and listings in one directory also run in parallel.
+  Without it, the kernel sends one lookup at a time per directory: 64 parallel reads of `item.json` in one MPC collection took 3.1 s instead of 0.9 s.
+  A kernel without the feature keeps the serial order.
+  Operations that change a directory (`mkdir`, `create`, `unlink`, `rmdir`) still lock it in the kernel.
 - Single-flight loading (§13) prevents duplicate fetches.
 - Global queries use a bounded `ThreadPoolExecutor`.
 - Sibling size requests (§8.3) use a bounded `ThreadPoolExecutor` with `max_connections_per_host` workers; unmount drops the waiting requests.

@@ -8,8 +8,8 @@ from stat import S_IFDIR, S_IFREG
 from typing import ClassVar
 
 from stacfs._vendor.mfusepy import FuseOSError
-from stacfs.data.blocks import BLOCK
 from stacfs.fs.commit import commit
+from stacfs.fs.device import Device
 from stacfs.fs.draft import Draft
 from stacfs.fs.guard import Guard
 from stacfs.fs.handles import Handles
@@ -28,7 +28,7 @@ from stacfs.nodes.zipped import Zipped
 type Entry = tuple[str, dict[str, int], int]
 
 
-class Stacfs(Surface):
+class Stacfs(Surface, Device):
     """The FUSE operations of one mount.
 
     Every callback resolves its path through the node layer, except the
@@ -298,18 +298,6 @@ class Stacfs(Surface):
             if not isinstance(node, Link):
                 raise FuseOSError(EINVAL)
             return node.target
-
-    def statfs(self, path: str) -> dict[str, int]:
-        """Describe a synthetic read-mostly device; reads are best in blocks.
-
-        Args:
-            path: Unused.
-
-        Returns:
-            The ``statvfs`` fields.
-        """
-        del path
-        return {"f_bsize": BLOCK, "f_frsize": 4096, "f_namemax": 255}
 
     def destroy(self, path: str) -> None:
         """Release clients and caches when the mount ends.

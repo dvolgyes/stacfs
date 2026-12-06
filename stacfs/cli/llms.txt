@@ -17,6 +17,7 @@ Item IDs in the examples are illustrative; list a directory to see real ones.
 - Data files are byte-exact proxies of the remote objects: a read of bytes `a` to `b` fetches those bytes, not the whole file.
 - No URL with credentials and no credential appears anywhere in the mount: every `href` is redacted, and data is read only through the mount.
 - Errors are reported as errno values; `/.stac/errors.log` and the `status.json` of a query directory give the reasons.
+- Accesses run in parallel, up to 10 at a time, also in one directory: parallel `stat` or `cat` calls on the items of one collection or the files of one item each wait only for their own requests.
 
 ## Layout
 

@@ -2,7 +2,7 @@
 
 import os
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from importlib.metadata import version
 from pathlib import Path
 
@@ -19,6 +19,7 @@ from stacfs.cli.plan import Plan
 from stacfs.cli.sources import sources
 from stacfs.cli.start import start
 from stacfs.config.model import Config
+from stacfs.data.pool import Pool
 from stacfs.errorlog import ErrorLog
 from stacfs.errors import StacError
 from stacfs.fs.stacfs import Stacfs
@@ -66,10 +67,16 @@ def build(plan: Plan, work: Path, stack: ExitStack) -> Stacfs:
         trust_env=False,
     )
     stack.callback(client.close)
-    cdse = Cdse(client, plan.account, margin=lifetimes.margin)
+    renew = stack.enter_context(closing(Pool(2, "stacfs-renew")))
+    cdse = Cdse(client, plan.account, margin=lifetimes.margin, run=renew)
     found = start(
         credentials(
-            config.credentials, plan.specs, client, cdse, margin=lifetimes.margin
+            config.credentials,
+            plan.specs,
+            client,
+            cdse,
+            margin=lifetimes.margin,
+            run=renew,
         )
     )
     if isinstance(found, Invalid):

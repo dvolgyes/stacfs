@@ -6,6 +6,7 @@ from stacfs.auth.cdse import Cdse
 from stacfs.auth.command import Command
 from stacfs.auth.credential import Credential
 from stacfs.auth.helper import Helper
+from stacfs.auth.renewal import Run
 from stacfs.auth.sas import Sas
 from stacfs.auth.scheme import Auth
 from stacfs.auth.storage import Storage
@@ -25,6 +26,7 @@ def credentials(
     cdse: Cdse,
     *,
     margin: float,
+    run: Run | None = None,
 ) -> tuple[Credential, ...]:
     """Return the config credentials, then the rules of the enabled built-in providers.
 
@@ -39,25 +41,28 @@ def credentials(
         client: HTTP client for token requests.
         cdse: The Copernicus Data Space login.
         margin: Seconds before expiry when a token is replaced.
+        run: Replaces tokens in the background; ``None`` replaces them in the request.
 
     Returns:
         The credentials list of the fetcher.
     """
     found = [
-        Credential(entry.match, _signer(entry, client, margin), entry.insecure)
+        Credential(entry.match, _signer(entry, client, margin, run), entry.insecure)
         for entry in entries
     ]
     taken = {entry.match for entry in entries}
     if BUILTINS["mpc"] in specs and BLOBS not in taken:
-        found.append(Credential(BLOBS, Sas(client, margin=margin)))
+        found.append(Credential(BLOBS, Sas(client, margin=margin, run=run)))
     if BUILTINS["cdse"] in specs and DOWNLOAD not in taken:
         found.append(Credential(DOWNLOAD, cdse))
     return tuple(found)
 
 
-def _signer(entry: Entry, client: httpx2.Client, margin: float) -> Auth | Storage:
+def _signer(
+    entry: Entry, client: httpx2.Client, margin: float, run: Run | None
+) -> Auth | Storage:
     if isinstance(entry.auth, Pc):
-        return Sas(client, key=entry.auth.key, margin=margin)
+        return Sas(client, key=entry.auth.key, margin=margin, run=run)
     if isinstance(entry.auth, Command):
-        return Helper(entry.auth, entry.match, margin=margin)
+        return Helper(entry.auth, entry.match, margin=margin, run=run)
     return entry.auth

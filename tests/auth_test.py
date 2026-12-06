@@ -112,6 +112,43 @@ def test_sas_refreshes_before_expiry() -> None:
     assert "Ocp-Apim-Subscription-Key" not in calls[1].headers
 
 
+class Jobs(list[Callable[[], None]]):
+    """Background jobs that a test runs when it chooses."""
+
+    def __call__(self, job: Callable[[], None]) -> None:
+        self.append(job)
+
+    def drain(self) -> None:
+        while self:
+            self.pop(0)()
+
+
+def test_sas_renews_in_the_background_from_the_margin() -> None:
+    calls: list[httpx2.Request] = []
+    now = [T0]
+    jobs = Jobs()
+    sas = Sas(sas_server(calls), clock=lambda: now[0], run=jobs)
+    sas.sign(BLOB)
+    now[0] = T0 + 3600 - 300
+    assert sas.sign(BLOB).url.endswith("sig=t1")
+    assert sas.sign(BLOB).url.endswith("sig=t1")
+    assert (len(calls), len(jobs)) == (1, 1)
+    jobs.drain()
+    assert sas.sign(BLOB).url.endswith("sig=t2")
+    assert len(calls) == 2
+
+
+def test_sas_waits_for_a_token_near_its_expiry() -> None:
+    calls: list[httpx2.Request] = []
+    now = [T0]
+    jobs = Jobs()
+    sas = Sas(sas_server(calls), clock=lambda: now[0], run=jobs)
+    sas.sign(BLOB)
+    now[0] = T0 + 3600 - 30
+    assert sas.sign(BLOB).url.endswith("sig=t2")
+    assert not jobs
+
+
 @pytest.mark.parametrize(
     "url",
     [
@@ -234,6 +271,41 @@ def test_cdse_renew_after_401_gets_new_token() -> None:
     assert cdse.renew()
     assert cdse.sign("u").headers[0][1].endswith("2")
     assert idp.forms[1]["grant_type"] == ["refresh_token"]
+
+
+def test_cdse_refreshes_in_the_background_from_the_margin() -> None:
+    idp = Idp(ok(1), ok(2))
+    now = [0.0]
+    jobs = Jobs()
+    cdse = Cdse(
+        client(idp), Account(SECRET_USER, SECRET_PASS), clock=lambda: now[0], run=jobs
+    )
+    cdse.sign("u")
+    now[0] = 1500
+    assert cdse.sign("u").headers[0][1].endswith("1")
+    assert len(jobs) == 1
+    jobs.drain()
+    assert cdse.sign("u").headers[0][1].endswith("2")
+    assert [f["grant_type"][0] for f in idp.forms] == ["password", "refresh_token"]
+
+
+def test_cdse_refused_background_refresh_keeps_the_token() -> None:
+    refused = httpx2.Response(400, json={"error": "invalid_grant"})
+    idp = Idp(ok(1), refused, ok(2))
+    now = [0.0]
+    jobs = Jobs()
+    cdse = Cdse(
+        client(idp), Account(SECRET_USER, SECRET_PASS), clock=lambda: now[0], run=jobs
+    )
+    cdse.sign("u")
+    now[0] = 1500
+    cdse.sign("u")
+    jobs.drain()
+    assert cdse.sign("u").headers[0][1].endswith("1")
+    now[0] = 1780
+    assert cdse.sign("u").headers[0][1].endswith("2")
+    grants = [f["grant_type"][0] for f in idp.forms]
+    assert grants == ["password", "refresh_token", "password"]
 
 
 def test_cdse_without_account() -> None:

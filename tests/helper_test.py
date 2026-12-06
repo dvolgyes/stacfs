@@ -2,7 +2,7 @@
 
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from errno import EACCES
 from pathlib import Path
@@ -117,6 +117,25 @@ def test_a_token_is_replaced_before_it_expires(
     clock.now = 49.0
     assert headers(helper) == (("Authorization", "Bearer a"),)
     clock.now = 50.0
+    assert headers(helper) == (("Authorization", "Bearer b"),)
+    assert script.runs() == 2
+
+
+def test_a_token_is_replaced_in_the_background_before_it_expires(
+    tmp_path: Path,
+) -> None:
+    clock = Clock()
+    jobs: list[Callable[[], None]] = []
+    script = Script(tmp_path / "runs", (token("a", 100), token("b", 100)))
+    command = Command.parse({"command": list(script.argv())})
+    assert command is not None
+    helper = Helper(command, MATCH, margin=300.0, clock=clock, run=jobs.append)
+    assert headers(helper) == (("Authorization", "Bearer a"),)
+    clock.now = 50.0
+    assert headers(helper) == (("Authorization", "Bearer a"),)
+    assert headers(helper) == (("Authorization", "Bearer a"),)
+    assert (script.runs(), len(jobs)) == (1, 1)
+    jobs.pop()()
     assert headers(helper) == (("Authorization", "Bearer b"),)
     assert script.runs() == 2
 

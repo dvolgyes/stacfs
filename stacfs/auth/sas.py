@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 import httpx2
 
 from stacfs.auth.expiry import expiry
+from stacfs.auth.renewal import Renewal, Run
 from stacfs.auth.signed import Signed
 from stacfs.cache.bound import Bound
 from stacfs.cache.memo import Memo
@@ -25,23 +26,22 @@ class Sas:
     """Sign Azure blob URLs with anonymous or keyed Planetary Computer tokens.
 
     Tokens are cached per ``(account, container)`` and replaced ``margin``
-    seconds before they expire; one token request per container is in
-    flight at a time. The subscription key goes only to the token endpoint.
+    seconds before they expire, in the background when a runner is given
+    (:class:`Renewal`); one token request per container is in flight at a
+    time. The subscription key goes only to the token endpoint.
 
     :ivar _client: HTTP client for token requests.
     :ivar _url: The token endpoint.
     :ivar _key: The optional subscription key.
-    :ivar _margin: Seconds before expiry when a token is replaced.
     :ivar _tokens: ``(account, container)`` to ``(token, expiry time)``.
-    :ivar _clock: POSIX seconds.
+    :ivar _renewal: When tokens are replaced, and the background runs.
     """
 
     _client: httpx2.Client
     _url: str
     _key: str | None
-    _margin: float
     _tokens: Memo[tuple[str, str], tuple[str, float]]
-    _clock: Callable[[], float]
+    _renewal: Renewal
 
     def __init__(
         self,
@@ -51,6 +51,7 @@ class Sas:
         key: str | None = None,
         margin: float = 300.0,
         clock: Callable[[], float] = time.time,
+        run: Run | None = None,
     ) -> None:
         """Create the signer.
 
@@ -60,13 +61,13 @@ class Sas:
             key: The optional subscription key.
             margin: Seconds before expiry when a token is replaced.
             clock: POSIX seconds.
+            run: Starts a job in the background; ``None`` replaces in the request.
         """
         self._client = client
         self._url = url.rstrip("/")
         self._key = key
-        self._margin = margin
         self._tokens = Memo(Bound(items=4096))
-        self._clock = clock
+        self._renewal = Renewal(margin, clock, run)
 
     def sign(self, url: str) -> Signed:
         """Add the container's token to a blob URL.
@@ -93,8 +94,16 @@ class Sas:
             return Signed(url)
         key = (account, container)
         found = self._tokens.find(key)
-        if found is not None and found[0][1] - self._margin <= self._clock():
-            self._tokens.drop(key)
+        if found is not None:
+            renewal = self._renewal
+            until = found[0][1]
+            due = renewal.due(renewal.now(), until - renewal.margin, until)
+            if due == "late":
+                self._tokens.drop(key)
+            elif due == "early":
+                renewal.start(
+                    key, lambda: self._tokens.put(key, self._fetch(account, container))
+                )
         token = self._tokens.get(key, lambda: self._fetch(account, container))[0]
         return Signed(f"{url}{'&' if parts.query else '?'}{token}")
 

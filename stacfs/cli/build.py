@@ -86,7 +86,9 @@ def build(plan: Plan, work: Path, stack: ExitStack) -> Stacfs:
         Spool(work / "spool", fetcher, size=cache.spool, largest=cache.largest),
         ttl=lifetimes.item,
         failed=lifetimes.failure,
+        workers=config.net.connections,
     )
+    stack.callback(reader.close)
     results = Results(config.limits.search, ttl=lifetimes.result)
     mount = Mount(
         providers,

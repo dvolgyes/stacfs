@@ -833,6 +833,10 @@ If none succeeds, `getattr` fails with `EIO`.
 An object that does not exist (HTTP 404 or 410) gives `ENOENT`.
 The size cache keeps the absence, so that a walk does not ask the server again for each lookup.
 Another failure is kept for `failure_ttl_seconds` (default 60), so that one `ls -l` sends at most one failing request per object, and a temporary failure ends soon.
+The first size request of a data file also measures, in the background, the other data files of the same item whose size is not known.
+These requests run at most `max_connections_per_host` at once, and the per-host limit still applies to each.
+A lookup of a sibling while its request runs waits for that request, so `ls -l` of an item waits for about one round trip, not one per file.
+A listing never starts a size request (§11).
 stacfs never reports size 0 for a real object, because GDAL then treats the file as empty.
 
 ### 8.4 Read coalescing
@@ -1434,6 +1438,7 @@ The backend logic will be replaced later; that replacement reopens the reuse que
   Every shared structure (caches, registries, handle table, clients) is thread-safe.
 - Single-flight loading (§13) prevents duplicate fetches.
 - Global queries use a bounded `ThreadPoolExecutor`.
+- Sibling size requests (§8.3) use a bounded `ThreadPoolExecutor` with `max_connections_per_host` workers; unmount drops the waiting requests.
 - Zip extraction uses one thread per zip with a running stream, at most `max_zip_products`; `read` callbacks wait on a per-member event (§8.7).
 - The transport limits connections per host.
 - `nothreads=True` is a debugging option only.

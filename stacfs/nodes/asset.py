@@ -1,6 +1,6 @@
 """Asset directories: ``assets/{key}/`` of a collection or an item (§3, §8)."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from errno import ENOENT
 
 from stacfs.assets.cog import note
@@ -19,7 +19,12 @@ LEVEL = LEVELS["asset"]
 
 
 def asset(
-    mount: Mount, source: Source, doc: Mapping[str, object], rest: tuple[str, ...]
+    mount: Mount,
+    source: Source,
+    doc: Mapping[str, object],
+    rest: tuple[str, ...],
+    *,
+    siblings: Iterable[Mapping[str, object]] = (),
 ) -> Node:
     """Return the asset directory, or the entry ``rest[0]`` in it.
 
@@ -28,6 +33,8 @@ def asset(
         source: The provider of the asset.
         doc: The asset object.
         rest: Empty for the directory, else one entry name.
+        siblings: The other assets of the object; a size that needs a
+            request measures them too.
 
     Returns:
         The node.
@@ -49,7 +56,7 @@ def asset(
         return Blob(meta[name])
     if name not in {"size", "access", data}:
         raise StacError(ENOENT, "")
-    payload = fetched(mount, source, doc)
+    payload = fetched(mount, source, doc, siblings=siblings)
     if payload is None:
         raise StacError(ENOENT, "")
     if name == data:

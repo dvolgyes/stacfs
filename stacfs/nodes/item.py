@@ -87,7 +87,12 @@ def item(
             mount, source, member(doc, key), rest, (path, mount.names.name(key))
         )
     if head in table.files and len(rest) == 1:
-        found = fetched(mount, source, member(doc, table.files[head]))
+        found = fetched(
+            mount,
+            source,
+            member(doc, table.files[head]),
+            siblings=(member(doc, k) for k in table.files.values()),
+        )
         if found is not None:
             return found
     if head in meta and len(rest) == 1:
@@ -123,4 +128,5 @@ def _asset(
     key = mount.names.decode(rest[0])
     if key is None or key not in keys:
         raise StacError(ENOENT, "")
-    return asset(mount, source, member(doc, key), rest[1:])
+    others = (member(doc, k) for k in keys)
+    return asset(mount, source, member(doc, key), rest[1:], siblings=others)

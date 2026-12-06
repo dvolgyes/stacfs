@@ -1309,6 +1309,10 @@ Requirements on any transport, observed on real providers (§19.1):
   the body of a range read answered with 200 (§8.2), and the body of the plain-GET size fallback when it declares no length or at most 1 MiB (§8.3).
   A range reply that its reader stops early (a zip stream that ends, a prefetch window whose file closed) is read to its end when at most 1 MiB of it is left.
   A larger rest closes its connection, so no request reads more than 1 MiB that it does not need.
+  The other closes are required: a transport error, a timeout, and a reply that breaks a size limit.
+- **HTTP/1.1 only:** HTTP/2 is not used.
+  On MPC, only the API host offers it, and it gave no gain in 5 rounds (2026-12-06): item reads, searches, page walks, `ls -l` of an item, and a rasterio window were within the spread of HTTP/1.1.
+  It only saved connections, and it would add the `h2` parser of untrusted frames to the dependencies.
 - **Anonymous S3:** an `s3://bucket/key` href without configured credentials is read over HTTPS from the bucket's own region.
   The region comes from the `x-amz-bucket-region` header of one HEAD request per bucket, cached for the mount (Digital Earth Africa uses the opt-in region `af-south-1`, where the global endpoint does not work).
   Bucket name and region are validated before they become part of a host name.

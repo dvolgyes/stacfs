@@ -106,6 +106,10 @@ class ResultSet:
             f"after {self._walk} requests; use @next or a narrower query",
         )
 
+    def ahead(self, number: int) -> None:
+        """Walk forward to page ``number``; a failure stays in ``progress``."""
+        self._reach(lambda p: len(p.pages) >= number)
+
     def listed(self, most: int) -> int:
         """Return how many page directories ``@page/`` lists (§5.6).
 

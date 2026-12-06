@@ -3,6 +3,7 @@
 import json
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from errno import EACCES, EIO
 
@@ -11,6 +12,7 @@ import pytest
 from stacfs.backends.cursor import Cursor
 from stacfs.backends.doc import Doc
 from stacfs.backends.page import Matched, Page
+from stacfs.config.search import Search
 from stacfs.errors import StacError
 from stacfs.invalid import Invalid
 from stacfs.paths.reserved import MAX_PAGE
@@ -24,6 +26,7 @@ from stacfs.results.failure import Failure
 from stacfs.results.geojson import geojson
 from stacfs.results.outcome import Outcome
 from stacfs.results.progress import Progress
+from stacfs.results.registry import Results
 from stacfs.results.resultset import ResultSet
 from stacfs.results.status import status
 from stacfs.results.tsv import tsv
@@ -373,3 +376,40 @@ def test_merged_providers_beyond_keep_are_truncated() -> None:
     whole = walk(Paged(2, 2), keep=3).head()
     assert not json.loads(context(outcome(("a", whole), keep=3)))["truncated"]
     assert json.loads(context(outcome(("a", whole), ("b", whole), keep=3)))["truncated"]
+
+
+def test_from_page_two_the_next_page_is_reached_in_the_background() -> None:
+    backend = Paged(7, 2)
+    jobs: list[Callable[[], None]] = []
+    results = Results(Search(items=2), ttl=60.0, run=jobs.append)
+    found = results.get("p", backend, QUERY)
+    assert results.page(found, 1) == page(0, 1, cursor=2, matched=7, kind="exact")
+    assert not jobs
+    _ = results.page(found, 2)
+    assert len(jobs) == 1
+    assert backend.calls == 2
+    jobs.pop()()
+    assert backend.calls == 3
+    assert len(found.progress.pages) == 3
+    _ = results.page(found, 3)
+    assert backend.calls == 3
+    jobs.pop()()
+    assert len(found.progress.pages) == 4
+    _ = results.page(found, 4)
+    _ = results.page(found, 2)
+    assert not jobs
+
+
+def test_a_failed_background_page_is_retried_by_its_lookup() -> None:
+    backend = Paged(7, 2)
+    jobs: list[Callable[[], None]] = []
+    results = Results(Search(items=2), ttl=60.0, run=jobs.append)
+    found = results.get("p", backend, QUERY)
+    _ = results.page(found, 2)
+    backend.fail.append(StacError(EIO, "down"))
+    jobs.pop()()
+    assert found.progress.state == "partial"
+    third = results.page(found, 3)
+    assert third is not None
+    assert [d["id"] for d in third.items] == ["i4", "i5"]
+    assert found.progress.failure is None

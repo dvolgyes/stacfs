@@ -535,6 +535,12 @@ Example: `/{p}/{coll}/@page/0007/{id}` links to `../../{id}`, which the collecti
   A repeated lookup continues from there.
   `/llms.txt` recommends `@next` or a narrower query instead of a jump.
 - A lookup of a page after the last page resolves to `ENOENT`.
+- **Next page ahead.**
+  When a lookup of page `n` ≥ 2 makes page `n` the last reached page and page `n` has a `next` link, a background job reaches page `n+1`.
+  Page 1 starts no job, because most readers stop at page 1.
+  The job uses the walk lock of the result set, so a lookup of page `n+1` during the job waits for it and sends no second request.
+  A failed job stays in the result set as a failure, which a later lookup retries; until then `status.json` shows the state `partial`.
+  The jobs run on 2 worker threads; unmount drops the waiting jobs.
 
 **Listing `@page/`.**
 

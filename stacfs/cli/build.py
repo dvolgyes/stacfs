@@ -96,7 +96,11 @@ def build(plan: Plan, work: Path, stack: ExitStack) -> Stacfs:
             _unzip(fetcher, config, work / "zips", stack),
         ),
     )
-    results = Results(config.limits.search, ttl=lifetimes.result)
+    results = Results(
+        config.limits.search,
+        ttl=lifetimes.result,
+        run=stack.enter_context(closing(Pool(2, "stacfs-pages"))),
+    )
     mount = Mount(
         providers,
         Names(),

@@ -261,6 +261,7 @@ Every directory that lists items shows one page of them: a collection directory,
   A lookup of a far page walks from the last reached page, at most `max_page_walk` (default 100) pages per lookup.
   A further page fails with `EIO`; a repeated lookup continues from where the walk stopped.
   Prefer `@next`, or a narrower query, to a jump to a far page.
+- From page 2 on, opening page n fetches page n+1 in the background, so walking `@next` page by page waits less.
 - `ls @page/` lists all pages when the server gives an exact count, else the reached pages and the next one.
 - A page after the last page gives `ENOENT`.
 - In a page directory, items are symlinks to the canonical item directories.

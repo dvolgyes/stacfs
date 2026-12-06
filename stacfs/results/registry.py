@@ -4,6 +4,7 @@ import time
 from collections.abc import Callable
 from functools import partial
 
+from stacfs.backends.page import Page
 from stacfs.backends.protocol import Backend
 from stacfs.cache.bound import Bound
 from stacfs.cache.memo import Memo
@@ -21,10 +22,12 @@ class Results:
 
     :ivar search: The search limits.
     :ivar _sets: ``(provider, query key)`` to its result set.
+    :ivar _run: Starts a job in the background, or ``None``.
     """
 
     search: Search
     _sets: Memo[tuple[str, str], ResultSet]
+    _run: Callable[[Callable[[], None]], None] | None
 
     def __init__(
         self,
@@ -32,6 +35,7 @@ class Results:
         *,
         ttl: float,
         clock: Callable[[], float] = time.monotonic,
+        run: Callable[[Callable[[], None]], None] | None = None,
     ) -> None:
         """Create an empty registry.
 
@@ -39,9 +43,11 @@ class Results:
             search: The search limits; ``max_query_dirs`` also bounds the result sets.
             ttl: Seconds a result set lives without access.
             clock: Monotonic seconds, for ``ttl``.
+            run: Starts a job in the background; ``None`` reaches no page ahead.
         """
         self.search = search
         self._sets = Memo(Bound(ttl=ttl, items=search.dirs, sliding=True), clock=clock)
+        self._run = run
 
     def get(self, provider: str, backend: Backend, query: Query) -> ResultSet:
         """Return the result set of ``query`` on ``provider``, made on first use."""
@@ -58,6 +64,23 @@ class Results:
         """Return whether the result set exists and has reached its result files."""
         found = self.find(provider, query)
         return found is not None and found.ready()
+
+    def page(self, found: ResultSet, number: int) -> Page | None:
+        """Return page ``number`` of ``found`` (:meth:`ResultSet.page`).
+
+        From page 2 on, the next page is reached in the background, unless
+        it is already reached or this is the last page.
+        """
+        current = found.page(number)
+        if (
+            self._run is not None
+            and number >= 2
+            and current is not None
+            and current.cursor is not None
+            and len(found.progress.pages) == number
+        ):
+            self._run(partial(found.ahead, number + 1))
+        return current
 
     def keep(self, query: Query) -> int:
         """Return the number of items in the result files of ``query`` (§5.1)."""

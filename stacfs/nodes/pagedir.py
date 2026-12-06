@@ -48,7 +48,7 @@ def pagedir(
     most = mount.results.search.pages
     if not rest and 0 < number <= found.listed(most):
         return _folder(mount, found, number, where)
-    current = found.page(number) if number else None
+    current = mount.results.page(found, number) if number else None
     if current is None:
         raise StacError(ENOENT, "")
     if not rest:
@@ -68,7 +68,7 @@ def _folder(
     @cache
     def entries() -> dict[str, Child]:
         """Return the item links and the steps of the page."""
-        current = found.page(number)
+        current = mount.results.page(found, number)
         if current is None:
             raise StacError(ENOENT, "")
         steps = {k: Link(v) for k, v in _steps(number, current).items()}

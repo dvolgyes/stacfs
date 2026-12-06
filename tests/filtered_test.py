@@ -96,11 +96,15 @@ def test_views_and_links(mount: Mount) -> None:
     assert errno(mount, "/?q=limit=2/cdse/missing") == ENOENT
 
 
-def test_view_hides_collections_outside_the_extent(mount: Mount) -> None:
+def test_view_hides_collections_outside_the_extent(
+    mount: Mount, monkeypatch: pytest.MonkeyPatch
+) -> None:
     coll = mount.sources["cdse"].backend.collections()[0]
     extent = {"spatial": {"bbox": [[50, 50, 60, 60]]}}
     backend = Backend()
-    backend.collections = lambda: (coll | {"extent": extent}, {"id": "other"})  # type: ignore[method-assign]
+    monkeypatch.setattr(
+        backend, "collections", lambda: (coll | {"extent": extent}, {"id": "other"})
+    )
     shown = using(mount, backend)
     assert ls(shown, "/?q=bbox=0,0,1,1/cdse") == ["other"]
     assert ls(shown, "/?q=bbox=51,51,52,52/cdse") == ["a%2Fb", "other"]

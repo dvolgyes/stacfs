@@ -107,7 +107,7 @@ class World:
     def search(self, body: Doc) -> httpx2.Response:
         cids = body.get("collections") or list(COUNTS)
         assert isinstance(cids, list)
-        rows = [item(c, n) for c in cids for n in range(COUNTS[str(c)])]
+        rows = [item(c, n) for c in cids for n in range(COUNTS[c])]
         start = int(str(body.get("token", "0")))
         size = int(str(body["limit"]))
         page = rows[start : start + size]

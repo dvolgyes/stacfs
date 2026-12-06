@@ -4,6 +4,7 @@ import json
 
 from stacfs.clean import clean
 from stacfs.results.outcome import Outcome
+from stacfs.results.stated import stated
 
 COLUMNS = ("eo:cloud_cover", "platform", "gsd", "proj:code")
 
@@ -27,7 +28,8 @@ def tsv(outcome: Outcome) -> bytes:
                 provider,
                 _cell(doc.get("collection")),
                 _cell(doc.get("id")),
-                *(_cell(found.get(key)) for key in ("datetime", *COLUMNS)),
+                _cell(found.get("datetime")),
+                *(_cell(stated(doc, found, key)) for key in COLUMNS),
             ]
         )
     return "".join("\t".join(row) + "\n" for row in rows).encode()

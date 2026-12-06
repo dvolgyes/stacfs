@@ -316,6 +316,32 @@ def test_tsv_cells_are_clean() -> None:
 
 
 @pytest.mark.parametrize(
+    ("props", "assets", "cells"),
+    [
+        (
+            {"gsd": 30, "proj:code": "EPSG:4326"},
+            {"a": {"gsd": 10}},
+            ["30", "EPSG:4326"],
+        ),
+        (
+            {"proj:epsg": 32633},
+            {"a": {"gsd": 60}, "b": {"gsd": 10}},
+            ["10", "EPSG:32633"],
+        ),
+        ({"proj:epsg": None}, {"a": {"gsd": 0.5}, "b": {}}, ["0.5", ""]),
+        ({"proj:epsg": "32633"}, {"a": {"gsd": True}, "b": {"gsd": -1}}, ["", ""]),
+        ({"proj:epsg": True}, "not assets", ["", ""]),
+    ],
+)
+def test_tsv_falls_back_to_epsg_and_the_finest_asset_gsd(
+    props: dict[str, object], assets: object, cells: list[str]
+) -> None:
+    item = doc(0, **props) | {"assets": assets}
+    done = outcome(("pc", Progress(pages=(Page((item,)),))))
+    assert tsv(done).decode().splitlines()[1].split("\t")[7:] == cells
+
+
+@pytest.mark.parametrize(
     ("total", "keep", "limit", "truncated"),
     [
         (3, 3, None, False),

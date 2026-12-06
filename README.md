@@ -54,7 +54,7 @@ Always quote query paths: an unquoted `?` or `&` changes the meaning of the comm
 ## Layout
 
 ```
-/llms.txt                         how the mount works: layout, reads, VRTs, queries, errors
+/llms.txt                         how the mount works, then the providers, limits, and rules of this mount
 /.stac/providers.json             providers and their status
 /.stac/errors.log                 the last 100 errors
 /{provider}/catalog.json

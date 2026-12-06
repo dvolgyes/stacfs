@@ -3,7 +3,7 @@
 > This directory is a stacfs mount: STAC catalogs (satellite and other geospatial data) shown as a directory tree.
 > Browse catalogs with `ls` and `cat`, search with query directories whose names start with `?q=`, and read pixels from the data files or the VRT files with GDAL, rasterio, or any program that reads files.
 > Nothing needs to be installed or configured: the mount is ready.
-> This file describes how the tree works; the section "This mount" at the end, when present, describes this mount.
+> This file describes how the tree works; the section "This mount" at the end describes this mount: its providers, limits, and asset rules.
 
 The examples assume that the current directory is the mount root.
 Item IDs in the examples are illustrative; list a directory to see real ones.

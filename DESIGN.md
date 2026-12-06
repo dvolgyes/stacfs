@@ -182,6 +182,10 @@ Dependency rules:
                 └── {k1}+{k2}+....vrt   resolvable, not listed (§8.5)
 ```
 
+`/llms.txt` is the static guide of the package, `stacfs/cli/llms.txt`, followed by the section "This mount", built at mount start from the configuration: each provider with its kind and redacted target, the search limits, `tsv_columns`, `cdse_zip`, and, per provider, the rename rules and band types that apply.
+The section sends no request, because a listing of `/` reads the file; provider status stays in `providers.json`.
+`tests/llms_test.py` checks that every fixed entry name of the fake mount appears in the guide and that every query and filter example in it parses.
+
 `?search=EXPR` is an alias of `?q=EXPR` everywhere (D25).
 A query directory contains:
 

@@ -3,10 +3,9 @@
 import json
 import os
 from collections.abc import Mapping
-from pathlib import Path
 
+from stacfs.cli.target import target
 from stacfs.errors import StacError
-from stacfs.net.redact import redact
 from stacfs.nodes.source import Source
 
 
@@ -25,9 +24,7 @@ def listing(sources: Mapping[str, Source]) -> bytes:
     found = [
         {
             "name": name,
-            "target": str(source.spec.target)
-            if isinstance(source.spec.target, Path)
-            else redact(source.spec.target),
+            "target": target(source.spec),
             "kind": "api" if source.spec.api else "detected on first access",
             "status": _status(source),
         }

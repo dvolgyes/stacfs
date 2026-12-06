@@ -7,6 +7,7 @@ from importlib.resources import files
 from types import MappingProxyType
 
 from stacfs.cli.listing import listing
+from stacfs.cli.live import live
 from stacfs.config.model import Config
 from stacfs.config.view import view
 from stacfs.errorlog import ErrorLog
@@ -30,9 +31,12 @@ def meta(
         content. The order is the listing order of each directory.
     """
     settings = json.dumps(view(config) | {"cdse_zip": zips}, indent=2).encode()
+    guide = files("stacfs.cli").joinpath(LLMS).read_text() + live(
+        config, sources, zips=zips
+    )
     return MappingProxyType(
         {
-            (LLMS,): files("stacfs.cli").joinpath(LLMS).read_bytes,
+            (LLMS,): partial(bytes, guide.encode()),
             (META, "config.json"): partial(bytes, settings + b"\n"),
             (META, "providers.json"): partial(listing, sources),
             (META, "errors.log"): partial(_encoded, log),

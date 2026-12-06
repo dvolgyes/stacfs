@@ -110,6 +110,11 @@ def test_template_fields(template: str, result: frozenset[str] | None) -> None:
         (CDSE, ZIP + "?x=1", False),
         (CDSE, ZIP.replace("https", "http", 1), False),
         (CDSE, ZIP.replace("/$value", "/Nodes(a)/$value"), False),
+        (CDSE, ZIP.removesuffix("/$value"), False),
+        (CDSE, ZIP.replace("$value", "value"), False),
+        (CDSE, ZIP.replace("$value", "@value"), False),
+        (CDSE, ZIP.replace("$value", "%24value"), False),
+        (CDSE, ZIP + "/", False),
         (
             CDSE,
             "https://zipper.dataspace.copernicus.eu/odata/v1/Products(1)/$value",

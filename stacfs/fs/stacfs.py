@@ -4,7 +4,7 @@ import os
 from collections.abc import Callable
 from errno import EACCES, EBADF, EINVAL, EISDIR, ENOTDIR
 from pathlib import PurePosixPath
-from stat import S_IFDIR
+from stat import S_IFDIR, S_IFREG
 from typing import ClassVar
 
 from stacfs._vendor.mfusepy import FuseOSError
@@ -119,7 +119,8 @@ class Stacfs(Surface):
         Every offset is ``0``: libfuse buffers the entries of one ``opendir``.
         A known entry carries the attributes that ``getattr`` returns for it,
         and libfuse answers ``READDIRPLUS`` with them; any other carries its
-        inode number only, and the kernel looks it up (§11).
+        inode number and type only, and the kernel looks it up (§11). Such
+        an entry is a written query directory or a file.
 
         Args:
             path: The directory.
@@ -140,7 +141,8 @@ class Stacfs(Surface):
             queries = self._mount.queries
             mtime = max(self._mtime, queries.stamp(raw))
             known = dict(node.known())
-            for name in queries.children(raw) if node.writable else ():
+            written = set(queries.children(raw)) if node.writable else set()
+            for name in written:
                 known.pop(name, None)
             base = path.rstrip("/")
             entries: list[Entry] = [
@@ -150,12 +152,18 @@ class Stacfs(Surface):
             for name in node.names():
                 child = ino(f"{base}/{name}")
                 found = known.get(name)
-                attrs = (
-                    {"st_ino": child}
-                    if found is None
-                    else stat(found, child, self._owner, mtime)
+                entries.append(
+                    (
+                        name,
+                        {
+                            "st_ino": child,
+                            "st_mode": S_IFDIR if name in written else S_IFREG,
+                        }
+                        if found is None
+                        else stat(found, child, self._owner, mtime),
+                        0,
+                    )
                 )
-                entries.append((name, attrs, 0))
             return entries
 
     def access(self, path: str, amode: int) -> int:

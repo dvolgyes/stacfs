@@ -175,6 +175,21 @@ def test_attributes_equal_getattr(tree: Tree) -> None:
     assert sent > 300
 
 
+def test_other_entries_carry_the_type_of_getattr(tree: Tree) -> None:
+    typed = 0
+    for path in dirs(tree.ops):
+        listed = entries(tree.ops, path)
+        for name, attrs in listed.items():
+            if "st_nlink" in attrs:
+                continue
+            found = mode(tree.ops, child(path, name))
+            assert set(attrs) == {"st_ino", "st_mode"}, (path, name)
+            if found:
+                typed += 1
+                assert attrs["st_mode"] == st.S_IFMT(found), (path, name)
+    assert typed > 10
+
+
 def test_known_entries_send_no_request(tree: Tree) -> None:
     for path in list(dirs(tree.ops)):
         folder = node(tree.mount, path)

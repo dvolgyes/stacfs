@@ -99,7 +99,7 @@ def test_known_entries_carry_the_attributes_of_getattr(ops: Stacfs) -> None:
 def test_registered_children_are_looked_up(ops: Stacfs) -> None:
     ops.mkdir("/?q=mine", 0o755)
     attrs = {n: a for n, a, _ in ops.readdir("/", 0)}["?q=mine"]
-    assert attrs == {"st_ino": ino("/?q=mine")}
+    assert attrs == {"st_ino": ino("/?q=mine"), "st_mode": st.S_IFDIR}
 
 
 def test_reads(ops: Stacfs) -> None:

@@ -1295,6 +1295,8 @@ An entry without attributes costs one `LOOKUP` and one `getattr` when it is exam
 
 - **Plus rule.** The vendored binding (D37) sends an entry with attributes exactly when its attribute dict holds `st_nlink`, that is, when it is the complete `getattr` result.
   A dict with only `st_mode` and `st_ino` gives the entry type (`d_type`) and nothing more.
+  Every entry without attributes carries its type, so `ls` and `scandir` need no `stat` to tell files from directories.
+  Directory attributes never need a request, so such an entry is a regular file, or a written query directory, whose name the listing knows.
   The binding sends attributes only with libfuse 3.17.1 or newer: in older libfuse 3 releases, offset-0 mode loses them (libfuse PR #896) or sends wrong entries (fixed by PR #1088).
 - **Exact.** An entry sent with attributes must equal what `getattr` returns for that path at that time.
   A wrong `st_size` would stay in the kernel for `attr_timeout`, and with `auto_cache` a wrong `st_mtime` or `st_size` also drops the page cache.

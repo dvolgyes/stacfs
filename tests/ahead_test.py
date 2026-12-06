@@ -72,7 +72,7 @@ def test_scattered_reads_fetch_only_their_blocks(tmp_path: Path) -> None:
 def test_a_read_across_two_tiles_fetches_nothing_extra(tmp_path: Path) -> None:
     store = Store()
     r = reader(tmp_path, store)
-    for offset in (64 * READ, 65 * READ):
+    for offset in (8 * READ, 9 * READ):
         assert read(r, offset) == DATA[offset : offset + READ]
     assert store.fetched() == 2 * READ
 
@@ -83,7 +83,7 @@ def test_a_seek_back_starts_over(tmp_path: Path) -> None:
     for offset in range(0, 8 * READ, READ):
         read(r, offset)
     store.windows.clear()
-    for offset in (40 * READ, 41 * READ):
+    for offset in (20 * READ, 21 * READ):
         read(r, offset)
     assert store.fetched() == 2 * READ
 

@@ -69,6 +69,7 @@ def test_modes_and_sizes(ops: Stacfs) -> None:
     assert tif["st_uid"] == 1000
     assert tif["st_gid"] == 100
     assert tif["st_mtime"] == MTIME
+    assert tif["st_blksize"] == 256 * 1024
     guide = ops.getattr("/llms.txt", None)
     assert guide["st_mode"] == st.S_IFREG | 0o444
     assert guide["st_size"] == len(b"# guide\n")
@@ -203,7 +204,8 @@ def test_unexpected_failure_is_logged_eio(tmp_path: Path) -> None:
 def test_statfs_and_destroy(tmp_path: Path) -> None:
     closed: list[str] = []
     ops = build(make(tmp_path), closed)
-    assert ops.statfs("/")["f_bsize"] == 4096
+    assert ops.statfs("/")["f_bsize"] == 256 * 1024
+    assert ops.statfs("/")["f_frsize"] == 4096
     ops.destroy("/")
     assert closed == ["x"]
 

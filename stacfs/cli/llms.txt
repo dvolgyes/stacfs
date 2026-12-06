@@ -178,7 +178,8 @@ The `access` file of an asset tells the strategy, once the first read or size re
 
 **Read granularity and read-ahead.**
 
-- Ranged reads are aligned to 64 KiB blocks, and blocks are cached (128 MiB per mount, least recently used first out).
+- Ranged reads are aligned to 256 KiB blocks, and blocks are cached (128 MiB per mount, least recently used first out).
+  Every file reports this block size as `st_blksize` (`stat -c %o` prints 262144), so a read of a whole block wastes no bytes.
   Repeated small reads of the same region send no new request.
 - A sequential read of one file (each read starting where the previous one ended) is detected: from the third sequential read on, one request fetches 4, 8, 16, … read lengths ahead, at most 8 MiB.
   `cp`, `cat`, and `shutil.copyfile` therefore run near the network bandwidth.
@@ -213,7 +214,7 @@ Open a VRT in place; a copy outside the mount loses its sources.
   Causes: sources with different CRS, a missing `proj:` field or data type, a rotated grid, or an unknown key.
 - Band table: some catalogs give no data types (Planetary Computer Sentinel-2 L2A has `eo:bands` but no `raster:bands`).
   For these, a trusted table of the provider or of the mount configuration gives the data types, and the VRT exists.
-  The first `open` of such a VRT reads the first 64 KiB of each of those assets and checks the TIFF header against the table: band count, data type, size, and nodata.
+  The first `open` of such a VRT reads the first 256 KiB of each of those assets and checks the TIFF header against the table: band count, data type, size, and nodata.
   On a difference, or when the file is not a TIFF, `open` fails with `EIO`, and `/.stac/errors.log` names the VRT, the asset, and the difference.
 
 ## Product trees and zips
@@ -409,7 +410,7 @@ A name longer than 255 bytes becomes its first 200 bytes, `~`, and 16 hex digits
 - Directories are `0555`; directories that accept query directories are `0755`; files are `0444`; a written `filter.json` is `0644`; symlinks are `0777`.
 - `st_mtime` of a file is the time its content was fetched or computed.
 - Attributes are cached by the kernel for 10 s, so a changed `status.json` can look stale for up to 10 s; reading it again after that shows the new state.
-- `statfs` reports a synthetic device with a block size of 4096.
+- `statfs` reports a synthetic device with a block size (`f_bsize`) of 262144, the read block, and a fragment size of 4096.
 
 ## Errors
 

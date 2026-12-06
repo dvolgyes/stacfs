@@ -6,7 +6,7 @@ from stacfs.cache.bound import Bound
 from stacfs.cache.memo import Memo
 from stacfs.data.flights import Flights
 
-BLOCK = 64 * 1024
+BLOCK = 256 * 1024
 
 type Key = tuple[str, int]
 

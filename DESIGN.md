@@ -841,7 +841,8 @@ stacfs never reports size 0 for a real object, because GDAL then treats the file
 
 ### 8.4 Read coalescing
 
-Ranged reads are aligned to 64 KiB blocks and cached in the block cache.
+Ranged reads are aligned to 256 KiB blocks and cached in the block cache.
+Every file reports `st_blksize` 262144, and `statfs` reports `f_bsize` 262144, so a tool that sizes its reads by the block size reads whole blocks.
 Kernel readahead adds further coalescing.
 Block size and cache size are calibrated by measurement (§19).
 
@@ -911,7 +912,7 @@ asset_bands:
 - `/.stac/config.json` shows the config rows.
 
 A VRT that uses a table row is listed and sized like any other VRT, without a request.
-The first `open` of such a VRT checks each asset that took its types from the table: one size request and one read of the first 64 KiB, in sequence.
+The first `open` of such a VRT checks each asset that took its types from the table: one size request and one read of the first block (256 KiB), in sequence.
 The check reads the first image directory of the TIFF file (classic TIFF and BigTIFF, both byte orders) and compares the band count, the data type, the size against `proj:shape`, and nodata with the VRT.
 Packed integer depths widen to the next byte width, as in GDAL (Sentinel-2 bands have 15 bits).
 On a mismatch, or when the file is not a TIFF file, `open` fails with `EIO`, and the error log names the VRT, the asset key, and the difference.
@@ -1319,7 +1320,7 @@ The mount uses `ro=False` (D3).
 | `mkdir`, `rmdir` | Query segments only (§6.2, §6.3); any other name `EROFS`. |
 | `create`, `truncate`, `write`, `flush`, `unlink`, `utimens` | `filter.json` in a written-form query directory only (§6.3); elsewhere `EROFS`. |
 | `rename`, `link`, `symlink`, `chmod`, `chown`, `mknod`, `setxattr`, `removexattr` | `EROFS`. |
-| `statfs` | Synthetic read-mostly device, block size 4096. |
+| `statfs` | Synthetic read-mostly device: block size (`f_bsize`) 256 KiB, the read block; fragment size (`f_frsize`) 4096. |
 | `destroy` | Close clients and caches. Removes the cache directory of the mount (§13). Not called on SIGKILL; the next mount removes the directory that such a mount left. |
 
 Class flags: `use_ns = True`, `flag_nullpath_ok = True`, `use_readdir_plus = True` (D37).
@@ -1424,7 +1425,7 @@ Result sets report reasons in `status.json` (D11).
 | Object cache | `(provider, kind, id)` | Parsed STAC object, or its absence | TTL per kind: items `item_ttl_seconds` (3600), collections and catalog `meta_ttl_seconds` (300); LRU of 4096 objects per kind and provider |
 | Projection cache | Identity of a cached object, its directory kind, and the names taken by data files | The projected files of the object (§7); the entry keeps the object, so the identity cannot be reused | 16 MiB of projected bytes per provider, LRU |
 | Result-set cache | `(scope, query key)` | `ResultSet` | `result_ttl_seconds` (300), count-bounded LRU |
-| Block cache | `(url, block index)` | 64 KiB block | `block_cache_bytes` (128 MiB) LRU |
+| Block cache | `(url, block index)` | 256 KiB block | `block_cache_bytes` (128 MiB) LRU |
 | Size cache | `url` | Content length and range support, or the absence of the object (HTTP 404 or 410) | `item_ttl_seconds` (3600); another failure `failure_ttl_seconds` (60) |
 | Spool | `url` | Full object on disk | `spool_bytes` total, LRU, under the cache directory of the mount |
 | Zip member attributes | `(url, total size)` | Central directory of a zip (§8.7) | Catalog TTL |

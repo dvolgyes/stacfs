@@ -2,6 +2,7 @@
 
 from stat import S_IFDIR, S_IFLNK, S_IFREG
 
+from stacfs.data.blocks import BLOCK
 from stacfs.nodes.blob import Blob
 from stacfs.nodes.folder import Folder
 from stacfs.nodes.link import Link
@@ -39,6 +40,7 @@ def stat(node: Node, ino: int, owner: tuple[int, int], mtime: int) -> dict[str, 
         "st_nlink": links,
         "st_size": size,
         "st_blocks": (size + 511) // 512,
+        "st_blksize": BLOCK,
         "st_uid": owner[0],
         "st_gid": owner[1],
         "st_atime": mtime,

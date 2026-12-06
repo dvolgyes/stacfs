@@ -11,19 +11,24 @@ from stacfs.data.remote import Remote
 from stacfs.data.spool import Spool
 from stacfs.errors import StacError
 
+NEAR = 5.0
+
 
 class Sizes:
     """Object sizes from ``file:size``, a request, or the spool.
 
-    The first size request of an object also measures its siblings in the
-    background, so that a walk of a directory waits for one round trip, not
-    for one per entry. A later lookup of a sibling joins its request.
+    A size request of an object marks its siblings for :data:`NEAR`
+    seconds. A size request of a marked object also measures its other
+    siblings in the background, so that a walk of a directory waits for
+    about two round trips, not for one per entry, while one ``stat`` sends
+    one request. A later lookup of a sibling joins its request.
 
     :ivar _remote: Sends the size requests.
     :ivar _spool: Measures an object when no reply states its size.
     :ivar _unranged: Receives the URL of an object without range support.
     :ivar _held: URL to its size, or to the error that said it does not exist.
     :ivar _failed: URL to the other error of its last size request.
+    :ivar _near: The marked siblings.
     :ivar _pool: Measures siblings in the background.
     """
 
@@ -32,6 +37,7 @@ class Sizes:
     _unranged: Callable[[str], None]
     _held: Memo[str, int | StacError]
     _failed: Memo[str, StacError]
+    _near: Memo[str, bool]
     _pool: ThreadPoolExecutor
 
     def __init__(
@@ -61,6 +67,7 @@ class Sizes:
         self._unranged = unranged
         self._held = Memo(Bound(ttl=ttl, items=65536), clock=clock)
         self._failed = Memo(Bound(ttl=failed, items=4096), clock=clock)
+        self._near = Memo(Bound(ttl=NEAR, items=4096), clock=clock)
         self._pool = ThreadPoolExecutor(workers, thread_name_prefix="stacfs-size")
 
     def size(
@@ -75,8 +82,8 @@ class Sizes:
         Args:
             url: The object URL.
             declared: The asset's ``file:size``; used when a positive integer.
-            siblings: Gives the URLs to measure in the background when this
-                size needs a request.
+            siblings: Gives the URLs that this size request marks, or
+                measures in the background when ``url`` is marked.
 
         Returns:
             The size in bytes.
@@ -113,17 +120,18 @@ class Sizes:
         return found[0] if found and isinstance(found[0], int) else None
 
     def close(self) -> None:
-        """Drop the waiting sibling requests; requests in progress finish."""
+        """Drop the waiting sibling requests; closing the client ends the running ones."""
         self._pool.shutdown(wait=False, cancel_futures=True)
 
     def _load(self, url: str, siblings: Callable[[], Iterable[str]]) -> int | StacError:
+        batch = self._near.find(url) is not None
         for other in dict.fromkeys(siblings()):
-            if (
-                other != url
-                and not self._held.find(other)
-                and not self._failed.find(other)
-            ):
+            if other == url or self._held.find(other) or self._failed.find(other):
+                continue
+            if batch:
                 _ = self._pool.submit(self.size, other, None)
+            else:
+                self._near.put(other, True)
         return self._measure(url)
 
     def _measure(self, url: str) -> int | StacError:

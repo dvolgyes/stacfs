@@ -97,8 +97,8 @@ class Reader:
         Args:
             url: The object URL.
             declared: The asset's ``file:size``; used when a positive integer.
-            siblings: Gives the URLs to measure in the background when this
-                size needs a request.
+            siblings: Gives the URLs that this size request marks, or
+                measures in the background when ``url`` is marked (§8.3).
 
         Returns:
             The size in bytes.

@@ -8,6 +8,7 @@ import httpcore2
 
 from stacfs.errors import StacError
 from stacfs.net.address import public
+from stacfs.net.shut import Shut
 
 type Options = Iterable[httpcore2.SOCKET_OPTION] | None
 
@@ -52,7 +53,7 @@ class Guard(httpcore2.SyncBackend):
             socket_options: Socket options for the connection.
 
         Returns:
-            The connected stream.
+            The connected stream; its close also wakes a blocked read.
 
         Raises:
             StacError: ``EACCES`` when no address of ``host`` is permitted.
@@ -66,6 +67,8 @@ class Guard(httpcore2.SyncBackend):
         allowed = [a for a in addresses if host.lower() in self.trusted or public(a)]
         if not allowed:
             raise StacError(EACCES, f"{host} resolves to a non-public address")
-        return super().connect_tcp(
-            allowed[0], port, timeout, local_address, socket_options
+        return Shut(
+            super().connect_tcp(
+                allowed[0], port, timeout, local_address, socket_options
+            )
         )

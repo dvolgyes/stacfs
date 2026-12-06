@@ -172,7 +172,8 @@ The `access` file of an asset tells the strategy, once the first read or size re
 `st_size` of a data file comes from, in order: the asset's `file:size`; one HEAD request; a one-byte range read; a plain GET, whose body goes to the spool when it states no length or at most 1 MiB; the spool.
 
 - `ls -l` of an item shows a declared or known size without a request; a file whose size is unknown is looked up when `ls -l` asks for it.
-- The first size request in an item also measures the other data files of that item in the background, so `ls -l` of an item waits about one round trip, not one per file.
+- One `stat` of a data file sends one size request.
+- A size request of a second data file of the same item within 5 s also measures the other data files of that item in the background, so `ls -l` of an item waits about two round trips, not one per file.
 - A file whose size cannot be found fails `stat` with `EIO`; an object that does not exist (HTTP 404 or 410) gives `ENOENT`.
 - A data file never reports size 0.
 

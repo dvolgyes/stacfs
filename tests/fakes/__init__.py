@@ -129,12 +129,24 @@ class Remote:
         return Measure(len(DATA))
 
     def download(
-        self, url: str, sink: Sink, limit: int, *, window: Window | None = None
+        self,
+        url: str,
+        sink: Sink,
+        limit: int,
+        *,
+        window: Window | None = None,
+        background: bool = False,
     ) -> int:
         raise AssertionError(url)
 
 
-def make(tmp_path: Path, *, zips: bool = False, remote: Remote | None = None) -> Mount:
+def make(
+    tmp_path: Path,
+    *,
+    zips: bool = False,
+    remote: Remote | None = None,
+    run: Callable[[Callable[[], None]], None] | None = None,
+) -> Mount:
     """Build a mount with providers ``cdse`` (an API) and ``nbs`` (titled folders)."""
     remote = remote or Remote()
     reader = Reader(
@@ -142,6 +154,7 @@ def make(tmp_path: Path, *, zips: bool = False, remote: Remote | None = None) ->
         Blocks.sized(1 << 20),
         Spool(tmp_path, remote, size=1 << 20, largest=1 << 20),
         ttl=60.0,
+        run=run,
     )
     sources = {
         "cdse": Source(

@@ -173,7 +173,13 @@ class Fetcher:
         return Measure(self._exchange("GET", url, None, plain, _loud), ranged=False)
 
     def download(
-        self, url: str, sink: Sink, limit: int, *, window: Window | None = None
+        self,
+        url: str,
+        sink: Sink,
+        limit: int,
+        *,
+        window: Window | None = None,
+        background: bool = False,
     ) -> int:
         """Write the whole object, or the bytes of ``window``, to ``sink``.
 
@@ -185,6 +191,8 @@ class Fetcher:
             sink: Takes the bytes.
             limit: The largest object accepted.
             window: The bytes to stream; the whole object when ``None``.
+            background: A prefetch: it waits for a host slot while a normal
+                request waits.
 
         Returns:
             The number of bytes that ``sink`` took.
@@ -210,7 +218,12 @@ class Fetcher:
             )
         headers = {"Range": window.header(), "Accept-Encoding": _IDENTITY}
         return self._exchange(
-            "GET", url, None, headers, lambda r, u: streamed(r, u, window, sink)
+            "GET",
+            url,
+            None,
+            headers,
+            lambda r, u: streamed(r, u, window, sink),
+            background=background,
         )
 
     def _store(self, url: str) -> Storage | None:
@@ -235,22 +248,30 @@ class Fetcher:
         payload: Json | None,
         headers: dict[str, str],
         consume: Callable[[httpx2.Response, str], T],
+        *,
+        background: bool = False,
     ) -> T:
         origin = site(url)
         renew = True
         for _ in range(self._net.redirects + 1):
             target = self._cloud.https(url)
             request, auth = self._request(method, target, payload, headers)
-            with self._hosts.gate(request.url.host), ExitStack() as stack:
+            with (
+                self._hosts.gate(request.url.host).held(background=background),
+                ExitStack() as stack,
+            ):
                 resp = self._sender.send(request, target)
                 stack.callback(drain, resp)
-                status = resp.status_code
-                if status in _MOVED and "location" in resp.headers:
+                if resp.status_code in _MOVED and "location" in resp.headers:
                     url = moved(target, resp.headers["location"])
-                    if status == httpx2.codes.SEE_OTHER.value:
+                    if resp.status_code == httpx2.codes.SEE_OTHER.value:
                         method, payload = "GET", None
                     continue
-                if status == httpx2.codes.UNAUTHORIZED.value and auth and renew:
+                if (
+                    resp.status_code == httpx2.codes.UNAUTHORIZED.value
+                    and auth
+                    and renew
+                ):
                     renew = False
                     if auth.renew():
                         continue

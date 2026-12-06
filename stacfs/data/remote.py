@@ -19,7 +19,13 @@ class Remote(Protocol):
         ...
 
     def download(
-        self, url: str, sink: Sink, limit: int, *, window: Window | None = None
+        self,
+        url: str,
+        sink: Sink,
+        limit: int,
+        *,
+        window: Window | None = None,
+        background: bool = False,
     ) -> int:
         """Write the object, or the bytes of ``window``, to ``sink``; return the bytes it took."""
         ...

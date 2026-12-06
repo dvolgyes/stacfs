@@ -252,7 +252,7 @@ class Stacfs(Surface):
                 case Blob(data=data):
                     return data[offset : offset + size]
                 case Payload(url=url, size=total):
-                    return self._mount.reader.read(url, offset, size, total)
+                    return self._mount.reader.read(url, offset, size, total, handle=fh)
 
     def release(self, path: str | None, fh: int) -> int:
         """Close an open file; a changed draft becomes the committed filter.
@@ -268,6 +268,7 @@ class Stacfs(Surface):
         """
         del path
         opened = self._handles.drop(fh)
+        self._mount.reader.release(fh)
         if isinstance(opened, Held):
             opened.zipped.unzip.release(opened.hold)
         if isinstance(opened, Draft) and opened.dirty:

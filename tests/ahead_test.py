@@ -34,7 +34,13 @@ class Store:
         return Measure(len(DATA))
 
     def download(
-        self, url: str, sink: Sink, limit: int, *, window: Window | None = None
+        self,
+        url: str,
+        sink: Sink,
+        limit: int,
+        *,
+        window: Window | None = None,
+        background: bool = False,
     ) -> int:
         raise AssertionError(url)
 

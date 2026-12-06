@@ -56,7 +56,13 @@ class Fake:
         return Measure(len(self.data) if self.head else None, ranged=self.ranges)
 
     def download(
-        self, url: str, sink: Sink, limit: int, *, window: Window | None = None
+        self,
+        url: str,
+        sink: Sink,
+        limit: int,
+        *,
+        window: Window | None = None,
+        background: bool = False,
     ) -> int:
         self.downloads += 1
         if len(self.data) > limit:

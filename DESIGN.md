@@ -856,6 +856,24 @@ stacfs therefore fetches ahead for sequential reads of one object (`stacfs/data/
 - Any other read starts over and fetches only its own blocks.
   Scattered reads, such as COG header and tile reads, therefore fetch no extra bytes.
 
+stacfs also prefetches the next block in the background for each open file handle (`stacfs/data/prefetch.py`):
+
+- Each read counts only the block in which it starts.
+  Reads of one handle that start in 3 consecutive blocks turn prefetch on.
+  A read across a block border counts once, so data at a border never turns it on alone.
+- Each step comes at most 10 s after the one before; a slower step starts a new count.
+  A reader slower than about 25 KB/s (one block in 10 s) therefore gets no prefetch.
+- Repeated reads that start in the same block neither count nor reset; a read that starts in any other block resets.
+- When prefetch is on, a read whose last byte is in the second half of its block starts a background job for the next block, if that block is inside the object and neither cached nor being fetched.
+- Only objects with the `range` strategy get prefetch.
+- The job claims its block (§13) only when a worker starts it.
+  A queued job whose block a read has fetched does nothing, and a read never waits for a queued job.
+  A failed job leaves the block missing, so the next read fetches it.
+- Prefetched blocks that no read has used yet take at most a quarter of the block cache; while this budget is full, no new prefetch starts.
+  A block leaves the budget at its first read, or when the cache evicts it.
+- Four `stacfs-ahead` workers run the jobs; unmount drops the waiting jobs.
+- A prefetch waits for a host slot (§9.4) while a normal request waits for one, so it never delays a read that a caller waits for.
+
 Measured on Earth Search (`red.tif`, 21.8 MB, from Europe to `us-west-2`): `cp` took 9.4 s without read-ahead and 3.1 s with it; `curl` took 2.5 s.
 A 512×512 window read with rasterio sent the same 6 requests with and without read-ahead.
 
@@ -1265,6 +1283,7 @@ Requirements on any transport, observed on real providers (§19.1):
   `Retry-After` (seconds or HTTP date) replaces the backoff; a value above `max_retry_after_seconds` (60) fails at once instead of blocking a FUSE call.
   Other statuses fail at once, with the status in the error (Copernicus Data Space answers 429 under load).
 - **Limits:** `timeout_seconds` (30) for each connect, read, and write; `max_redirects` (5) per request; `max_connections_per_host` (16), lower for named hosts such as the Copernicus Data Space download host (4).
+  When a host has no free slot, waiting normal requests get the next free slot before waiting background prefetches (§8.4).
 - **Connection reuse:** the pool keeps a connection only when its reply was read to the end.
   A reply that is closed unread (a redirect, a 401 before a retry, a retried status, an error, a one-byte size read) is first read to its end when its body declares and holds at most 64 KiB.
   A larger body, or one read in part (a range read answered with the whole object, the plain-GET size fallback), closes its connection, so no request reads more than 64 KiB it does not need.
@@ -1501,6 +1520,7 @@ The backend logic will be replaced later; that replacement reopens the reuse que
 - Single-flight loading (§13) prevents duplicate fetches.
 - Global queries use a bounded `ThreadPoolExecutor`.
 - Sibling size requests (§8.3) use a bounded `ThreadPoolExecutor` with `max_connections_per_host` workers; unmount drops the waiting requests.
+- Next-block prefetch (§8.4) uses 4 background workers; unmount drops the waiting jobs.
 - Zip extraction uses one thread per zip with a running stream, at most `max_zip_products`; `read` callbacks wait on a per-member event (§8.7).
 - The transport limits connections per host.
 - `nothreads=True` is a debugging option only.

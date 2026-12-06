@@ -183,6 +183,11 @@ The `access` file of an asset tells the strategy, once the first read or size re
   Repeated small reads of the same region send no new request.
 - A sequential read of one file (each read starting where the previous one ended) is detected: from the third sequential read on, one request fetches 4, 8, 16, … read lengths ahead, at most 8 MiB.
   `cp`, `cat`, and `shutil.copyfile` therefore run near the network bandwidth.
+- Each open file handle also gets the next block fetched in the background, after its reads start in 3 consecutive 256 KiB blocks.
+  Each read counts only the block in which it starts, and each step must come at most 10 s after the one before.
+  Then a read that ends in the second half of a block starts the fetch of the next block.
+  A reader slower than about 25 KB/s gets no background fetch.
+  Background fetches never delay a read that waits, and unread prefetched blocks use at most a quarter of the block cache.
 - Scattered reads, such as the header and tile reads of a COG, fetch only their own blocks.
 
 **What to use.**

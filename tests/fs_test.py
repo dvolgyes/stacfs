@@ -10,12 +10,16 @@ import pytest
 from stacfs._vendor.mfusepy import FuseOSError
 from stacfs.backends.cursor import Cursor
 from stacfs.backends.page import Page
+from stacfs.data.blocks import BLOCK
 from stacfs.fs.ino import FLOOR, ino
 from stacfs.fs.stacfs import Stacfs
 from stacfs.invalid import Invalid
+from stacfs.net.measure import Measure
+from stacfs.net.sink import Sink
+from stacfs.net.window import Window
 from stacfs.nodes.mount import Mount
 from stacfs.query.model import Query
-from tests.fakes import DATA, Backend, Refusing, make, using
+from tests.fakes import DATA, Backend, Refusing, Remote, make, using
 
 ITEM = "/cdse/a%2Fb/S2A_1"
 TIF = f"{ITEM}/B04.tif"
@@ -117,6 +121,46 @@ def test_reads(ops: Stacfs) -> None:
     assert read(ops, TIF, 100, len(DATA) + 5) == b""
     assert read(ops, "/llms.txt", 5, 2) == b"guide"
     assert read(ops, f"{ITEM}/properties/eo:cloud_cover", 64, 0) == b"12.4\n"
+
+
+class Long(Remote):
+    """Serves five blocks; records background windows."""
+
+    data = bytes(5 * BLOCK)
+    ahead: list[Window]
+
+    def __init__(self) -> None:
+        self.ahead = []
+
+    def read(self, url: str, window: Window) -> bytes | None:
+        return self.data[window.start : window.stop]
+
+    def size(self, url: str) -> Measure:
+        return Measure(len(self.data))
+
+    def download(
+        self,
+        url: str,
+        sink: Sink,
+        limit: int,
+        *,
+        window: Window | None = None,
+        background: bool = False,
+    ) -> int:
+        assert window is not None
+        assert background
+        self.ahead.append(window)
+        return sink(self.data[window.start : window.stop])
+
+
+def test_sequential_reads_of_one_handle_fetch_the_next_block(tmp_path: Path) -> None:
+    remote = Long()
+    ops = build(make(tmp_path, remote=remote, run=lambda job: job()))
+    fh = ops.open(f"{ITEM}/B08.jp2", os.O_RDONLY)
+    for block in (0, 1, 2):
+        ops.read(None, 4096, (block + 1) * BLOCK - 4096, fh)
+    ops.release(None, fh)
+    assert remote.ahead == [Window(3 * BLOCK, 4 * BLOCK)]
 
 
 def test_getattr_by_handle(ops: Stacfs) -> None:

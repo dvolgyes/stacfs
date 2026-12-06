@@ -9,6 +9,8 @@ from stacfs.cache.memo import Memo
 from stacfs.data.ahead import Stream
 from stacfs.data.blocks import Blocks
 from stacfs.data.cached import cached
+from stacfs.data.pool import Job
+from stacfs.data.prefetch import Prefetch
 from stacfs.data.remote import Remote
 from stacfs.data.sizes import Sizes
 from stacfs.data.spool import Spool
@@ -30,6 +32,7 @@ class Reader:
     :ivar _sizes: The object sizes.
     :ivar _access: URL to its strategy.
     :ivar _streams: URL to the window of its last read, for read-ahead.
+    :ivar _ahead: Fetches the next block in the background.
     """
 
     _remote: Remote
@@ -38,6 +41,7 @@ class Reader:
     _sizes: Sizes
     _access: Memo[str, Access]
     _streams: Memo[str, Stream]
+    _ahead: Prefetch
 
     def __init__(
         self,
@@ -49,6 +53,7 @@ class Reader:
         failed: float = 60.0,
         workers: int = 16,
         clock: Callable[[], float] = time.monotonic,
+        run: Callable[[Job], None] | None = None,
     ) -> None:
         """Create a reader.
 
@@ -60,7 +65,9 @@ class Reader:
             failed: Seconds a failed size request other than ``ENOENT``
                 stays known.
             workers: The most sibling size requests at once.
-            clock: Monotonic seconds, for the lifetimes.
+            clock: Monotonic seconds, for the lifetimes and read-ahead.
+            run: Starts a prefetch job in the background; ``None`` turns
+                prefetch off.
         """
         self._remote = remote
         self._blocks = blocks
@@ -76,6 +83,7 @@ class Reader:
             clock=clock,
         )
         self._streams = Memo(Bound(ttl=ttl, items=1024), clock=clock)
+        self._ahead = Prefetch(blocks, remote, run, clock=clock)
 
     def size(
         self,
@@ -117,6 +125,10 @@ class Reader:
         """Drop the waiting sibling size requests."""
         self._sizes.close()
 
+    def release(self, handle: int) -> None:
+        """Forget the read pattern of a closed file handle."""
+        self._ahead.release(handle)
+
     def strategy(self, url: str) -> Access | None:
         """Return the strategy of ``url`` when a read found it, else ``None``."""
         found = self._access.find(url)
@@ -137,7 +149,15 @@ class Reader:
         found = self._access.find(url)
         return found[0] if found else "range"
 
-    def read(self, url: str, offset: int, length: int, total: int) -> bytes:
+    def read(
+        self,
+        url: str,
+        offset: int,
+        length: int,
+        total: int,
+        *,
+        handle: int | None = None,
+    ) -> bytes:
         """Return up to ``length`` bytes at ``offset``, cut at ``total``.
 
         Args:
@@ -145,6 +165,8 @@ class Reader:
             offset: The first byte.
             length: The most bytes.
             total: The object size.
+            handle: The open file that reads, for prefetch; ``None`` starts
+                no prefetch.
 
         Returns:
             The bytes; empty at or past the end.
@@ -167,6 +189,7 @@ class Reader:
             if data is not None and known is None:
                 self._access.put(url, "range")
             if data is not None:
+                self._ahead.follow(url, handle, window, total)
                 return data[: stop - offset]
             self._access.put(url, "spool")
         return self._spool.read(url, window)

@@ -35,6 +35,24 @@ def test_items_bound_evicts_least_recent() -> None:
     assert memo.find("a") == (1,)
 
 
+def test_holds_keeps_the_lru_order() -> None:
+    memo: Memo[str, int] = Memo(Bound(items=2))
+    memo.put("a", 1)
+    memo.put("b", 2)
+    assert memo.holds("a")
+    memo.put("c", 3)
+    assert not memo.holds("a")
+    assert memo.holds("b")
+
+
+def test_holds_ignores_expired_entries() -> None:
+    clock = Clock()
+    memo: Memo[str, int] = Memo(Bound(ttl=10), clock=clock)
+    memo.put("a", 1)
+    clock.now = 10.5
+    assert not memo.holds("a")
+
+
 def test_weight_bound_keeps_the_newest_even_when_heavy() -> None:
     memo: Memo[str, bytes] = Memo(Bound(weight=10), weigh=len)
     memo.put("a", b"12345")

@@ -94,6 +94,12 @@ class Memo[K, V]:
                 self._data[key] = (value, now + self._bound.ttl, weight)
             return (value,)
 
+    def holds(self, key: K) -> bool:
+        """Return whether ``key`` holds a valid entry; its place in the LRU order stays."""
+        with self._lock:
+            entry = self._data.get(key)
+            return entry is not None and entry[1] >= self._clock()
+
     def put(self, key: K, value: V) -> None:
         """Store a value, evicting the least recently used entries over the bound."""
         ttl = self._bound.ttl

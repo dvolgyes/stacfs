@@ -2,7 +2,7 @@
 
 import os
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from importlib.metadata import version
 from pathlib import Path
 
@@ -19,6 +19,7 @@ from stacfs.cli.sources import sources
 from stacfs.cli.start import start
 from stacfs.config.model import Config
 from stacfs.data.blocks import Blocks
+from stacfs.data.pool import Pool
 from stacfs.data.reader import Reader
 from stacfs.data.spool import Spool
 from stacfs.errorlog import ErrorLog
@@ -99,6 +100,7 @@ def build(plan: Plan, work: Path, stack: ExitStack) -> Stacfs:
         ttl=lifetimes.item,
         failed=lifetimes.failure,
         workers=config.net.connections,
+        run=stack.enter_context(closing(Pool(4, "stacfs-ahead"))),
     )
     stack.callback(reader.close)
     results = Results(config.limits.search, ttl=lifetimes.result)

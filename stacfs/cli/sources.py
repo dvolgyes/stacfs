@@ -1,5 +1,6 @@
 """The run-time providers of a mount, each behind the object cache (§3.1, §13)."""
 
+from dataclasses import replace
 from functools import partial
 
 from stacfs.assets.rule import Rule
@@ -15,6 +16,7 @@ from stacfs.nodes.packed import Packed
 from stacfs.nodes.source import Source
 from stacfs.providers.builtins import BUILTINS
 from stacfs.providers.spec import Spec
+from stacfs.vrt.fill import Fill
 
 
 def sources(
@@ -25,6 +27,7 @@ def sources(
     *,
     zips: bool,
     rules: tuple[Rule, ...] = (),
+    bands: tuple[Fill, ...] = (),
     packed: Packed | None = None,
 ) -> dict[str, Source]:
     """Return the providers by directory name.
@@ -42,6 +45,7 @@ def sources(
         log: The error log of the mount.
         zips: Whether the Copernicus Data Space shows on-demand zips.
         rules: The asset rename rules of the config, for every provider.
+        bands: The band table of the config, before each built-in table.
         packed: The loaders of packed product directories (§8.7).
 
     Returns:
@@ -55,7 +59,7 @@ def sources(
     }
     return {
         spec.name: Source(
-            spec,
+            replace(spec, bands=(*bands, *spec.bands)),
             Cached(_backend(spec, fetcher, limits, log), limits.lifetimes),
             "https" if spec == cdse else None,
             zips=zips and spec == cdse,

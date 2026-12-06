@@ -7,6 +7,7 @@ from stacfs.config.entry import Entry
 from stacfs.config.limits import Limits
 from stacfs.config.mapped import Mapped
 from stacfs.config.net import Net
+from stacfs.vrt.fill import Fill
 
 
 @dataclass(frozen=True)
@@ -19,6 +20,8 @@ class Config:
     :ivar providers: The ``providers`` list.
     :ivar private: Hosts allowed to resolve to private addresses (``allow_private_hosts``).
     :ivar names: The asset rename rules (``asset_names``), in order.
+    :ivar bands: The band table (``asset_bands``), in order, before the
+        built-in tables.
     """
 
     net: Net = field(default_factory=Net)
@@ -27,3 +30,4 @@ class Config:
     providers: tuple[Mapped, ...] = ()
     private: frozenset[str] = frozenset()
     names: tuple[Rule, ...] = ()
+    bands: tuple[Fill, ...] = ()

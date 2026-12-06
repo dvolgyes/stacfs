@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from stacfs.assets.rule import Rule
+from stacfs.vrt.fill import Fill
 
 
 @dataclass(frozen=True)
@@ -16,6 +17,7 @@ class Spec:
         is detected on first access.
     :ivar titles: Whether collection directories are named by title (D33).
     :ivar rules: The asset rename rules of a built-in record (§8.1).
+    :ivar bands: The band table: of the config, then of a built-in record (§8.5).
     """
 
     name: str
@@ -23,3 +25,4 @@ class Spec:
     api: bool = False
     titles: bool = False
     rules: tuple[Rule, ...] = ()
+    bands: tuple[Fill, ...] = ()

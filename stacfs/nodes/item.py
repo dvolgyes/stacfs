@@ -23,6 +23,7 @@ from stacfs.nodes.unpacked import unpacked
 from stacfs.nodes.vrt import vrt
 from stacfs.nodes.zipdir import zipdir
 from stacfs.project.levels import LEVELS
+from stacfs.vrt.filled import filled
 
 LEVEL = LEVELS["item"]
 
@@ -78,7 +79,13 @@ def item(
     if uuid:
         below[NAME] = lambda: product(mount, source, uuid, rest[1:], f"/{path}/{NAME}")
     if table.keys:
-        below["vrt"] = lambda: vrt(mount, doc, table.keys, rest[1:], f"/{path}")
+        below["vrt"] = lambda: vrt(
+            mount,
+            source,
+            filled(doc, table.keys, source.spec.bands, where),
+            rest[1:],
+            f"/{path}",
+        )
     if head in below:
         return below[head]()
     if head in table.folders:

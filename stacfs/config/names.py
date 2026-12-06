@@ -1,13 +1,12 @@
 """The ``asset_names`` rules of the config file (§8.1)."""
 
 import re
+from collections.abc import Mapping
 
 from stacfs.assets.fields import fields
 from stacfs.assets.rule import Rule
+from stacfs.config.groups import groups
 from stacfs.invalid import Invalid
-
-_GROUP = frozenset({"match", "rules"})
-_MATCH = frozenset({"provider", "collection"})
 
 
 def asset_names(value: object) -> tuple[Rule, ...] | Invalid:
@@ -25,41 +24,10 @@ def asset_names(value: object) -> tuple[Rule, ...] | Invalid:
     Returns:
         The rules, or why one is refused.
     """
-    if not isinstance(value, list):
-        return Invalid("config: asset_names must be a list")
-    found: list[Rule] = []
-    for index, group in enumerate(value):
-        rules = _group(group, f"asset_names[{index}]")
-        if isinstance(rules, Invalid):
-            return rules
-        found.extend(rules)
-    return tuple(found)
+    return groups(value, "asset_names", _rule)
 
 
-def _group(group: object, where: str) -> list[Rule] | Invalid:
-    if not isinstance(group, dict) or "rules" not in group or not set(group) <= _GROUP:
-        return Invalid(f"config: {where} must be a mapping of match and rules")
-    match = group.get("match", {})
-    if not (
-        isinstance(match, dict)
-        and set(match) <= _MATCH
-        and all(isinstance(v, str) for v in match.values())
-    ):
-        return Invalid(
-            f"config: {where}.match must map provider and collection to globs"
-        )
-    if not isinstance(group["rules"], list):
-        return Invalid(f"config: {where}.rules must be a list")
-    found: list[Rule] = []
-    for index, item in enumerate(group["rules"]):
-        rule = _rule(item, match, f"{where}.rules[{index}]")
-        if isinstance(rule, Invalid):
-            return rule
-        found.append(rule)
-    return found
-
-
-def _rule(item: object, match: dict[str, str], where: str) -> Rule | Invalid:
+def _rule(item: object, match: Mapping[str, str], where: str) -> Rule | Invalid:
     if not (
         isinstance(item, dict)
         and set(item) == {"key", "name"}

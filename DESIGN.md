@@ -887,7 +887,35 @@ Each source also carries `SourceProperties` (size and data type), so GDAL can de
 The VRT covers the union of the source extents with the finest pixel size; coarser or shifted sources are placed through `SrcRect` and `DstRect`.
 Only north-up grids without rotation are accepted.
 Assets with different CRS, or with missing metadata, make the VRT resolve to `ENOENT`, and the reason goes to the error log.
-stacfs does not probe file headers to build VRTs in this version.
+stacfs does not probe file headers to build VRTs.
+
+**Band table.**
+Some catalogs give no data types: Planetary Computer Sentinel-2 L2A assets have `eo:bands` but no `raster:bands`.
+For these assets, a trusted band table gives the data type and nodata of each band.
+Rows come from the built-in provider records (§3.1) and the config; catalog data cannot define or change a row.
+
+```yaml
+asset_bands:
+  - match: {provider: mpc, collection: sentinel-2-l2a}
+    rules:
+      - key: B0[1-9]|B1[0-2]|B8A|AOT|WVP
+        bands: [{data_type: uint16, nodata: 0}]
+```
+
+- Rows are tried in order, the config rows before those of the built-in provider records; the first row whose `match` globs and `key` (a full match) both match gives the bands.
+- A row applies only to an asset without a `data_type` in `raster:bands` or STAC 1.1 `bands`; catalog types always win.
+- A row with one band repeats for each entry of `eo:bands` or `bands`; a row with several bands is used as is.
+- `nodata` is a finite number, the text `nan`, `inf`, or `-inf`, or absent; YAML `.nan` and `.inf` are refused.
+  The config is refused at load when a `key` is not a valid regular expression, `bands` is empty, or a band has an unknown `data_type` or another field.
+- The built-in `mpc` record types the Sentinel-2 L2A bands (`uint16`, nodata 0), `SCL` (`uint8`, nodata 0), `visual` (three `uint8` bands, nodata 0), NAIP `image` (`uint8`), and Copernicus DEM `data` (`float32`).
+- `/.stac/config.json` shows the config rows.
+
+A VRT that uses a table row is listed and sized like any other VRT, without a request.
+The first `open` of such a VRT checks each asset that took its types from the table: one size request and one read of the first 64 KiB, in sequence.
+The check reads the first image directory of the TIFF file (classic TIFF and BigTIFF, both byte orders) and compares the band count, the data type, the size against `proj:shape`, and nodata with the VRT.
+Packed integer depths widen to the next byte width, as in GDAL (Sentinel-2 bands have 15 bits).
+On a mismatch, or when the file is not a TIFF file, `open` fails with `EIO`, and the error log names the VRT, the asset key, and the difference.
+The header bytes are untrusted: they are only parsed within their length and compared; no header text reaches the error log or the VRT.
 
 Catalog values reach GDAL through the VRT, so they are checked before use:
 

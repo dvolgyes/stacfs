@@ -5,16 +5,16 @@ from collections.abc import Mapping
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
+from stacfs.config.assets import assets
 from stacfs.config.credentials import credentials
 from stacfs.config.expand import expand
 from stacfs.config.mapped import Mapped
 from stacfs.config.model import Config
-from stacfs.config.names import asset_names
 from stacfs.config.settings import KEYS, settings
 from stacfs.invalid import Invalid
 
 _SECTIONS = frozenset(
-    {"credentials", "providers", "allow_private_hosts", "asset_names"}
+    {"credentials", "providers", "allow_private_hosts", "asset_names", "asset_bands"}
 )
 
 
@@ -55,19 +55,19 @@ def _build(doc: dict[str, object]) -> Config | Invalid:
     entries = credentials(doc.get("credentials", []))
     mapped = _providers(doc.get("providers", []))
     hosts = doc.get("allow_private_hosts", [])
-    names = asset_names(doc.get("asset_names", []))
+    rules = assets(doc)
     if isinstance(found, Invalid):
         return found
     if isinstance(entries, Invalid):
         return entries
     if isinstance(mapped, Invalid):
         return mapped
-    if isinstance(names, Invalid):
-        return names
+    if isinstance(rules, Invalid):
+        return rules
     if not isinstance(hosts, list) or not all(isinstance(h, str) and h for h in hosts):
         return Invalid("config: allow_private_hosts must be a list of host names")
     private = frozenset(str(h).lower() for h in hosts)
-    return Config(found[0], found[1], entries, mapped, private, names)
+    return Config(found[0], found[1], entries, mapped, private, *rules)
 
 
 def _providers(value: object) -> tuple[Mapped, ...] | Invalid:

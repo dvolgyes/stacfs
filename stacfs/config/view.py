@@ -46,6 +46,18 @@ def view(config: Config) -> dict[str, object]:
             }
             for rule in config.names
         ],
+        "asset_bands": [
+            {
+                "provider": fill.provider,
+                "collection": fill.collection,
+                "key": fill.key.pattern,
+                "bands": [
+                    {"data_type": t} | ({} if n is None else {"nodata": n})
+                    for t, n in fill.bands
+                ],
+            }
+            for fill in config.bands
+        ],
     }
 
 

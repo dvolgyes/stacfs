@@ -85,6 +85,7 @@ def build(plan: Plan, work: Path, stack: ExitStack) -> Stacfs:
         log,
         zips=plan.zips,
         rules=config.names,
+        bands=config.bands,
         packed=Packed(
             tree(Fetcher(client, (), config.net).json, ttl=lifetimes.meta),
             _unzip(fetcher, config, work / "zips", stack),

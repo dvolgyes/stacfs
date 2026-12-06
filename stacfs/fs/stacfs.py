@@ -2,7 +2,7 @@
 
 import os
 from collections.abc import Callable
-from errno import EACCES, EBADF, EINVAL, EISDIR, ENOTDIR
+from errno import EACCES, EBADF, EINVAL, EIO, EISDIR, ENOTDIR
 from pathlib import PurePosixPath
 from stat import S_IFDIR, S_IFREG
 from typing import ClassVar
@@ -201,7 +201,8 @@ class Stacfs(Surface):
 
         Raises:
             FuseOSError: ``EROFS`` for writing elsewhere, ``EISDIR`` for a
-                directory, ``EINVAL`` for a symlink; the errno of the lookup.
+                directory, ``EINVAL`` for a symlink, ``EIO`` when the check
+                of a VRT refuses its data files; the errno of the lookup.
         """
         with Guard(self._mount.log, path):
             if flags & os.O_ACCMODE != os.O_RDONLY:
@@ -211,6 +212,11 @@ class Stacfs(Surface):
                 raise FuseOSError(EISDIR)
             if isinstance(node, Link):
                 raise FuseOSError(EINVAL)
+            if isinstance(node, Blob) and node.check is not None:
+                reason = node.check()
+                if reason is not None:
+                    self._mount.log.add(path, reason)
+                    raise FuseOSError(EIO)
             if isinstance(node, Zipped):
                 hold = node.unzip.hold(
                     node.url, node.total, node.member, label=node.label

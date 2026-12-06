@@ -106,6 +106,7 @@ result_ttl_seconds: 300
 ```
 
 A credential goes only to URLs under its `match` prefix, never to another origin, and never over plain `http`.
+`type: command` runs a command from the config (an argument list, without a shell) that prints a token, for example `[/usr/bin/gcloud, auth, print-access-token]`; [DESIGN.md §9.2](DESIGN.md#92-credentials-d7) gives the output format and the renewal rules.
 `/.stac/config.json` shows the settings in effect, without secrets.
 The disk cache is in `$XDG_CACHE_HOME/stacfs`; `--cache-dir` changes it.
 

@@ -6,6 +6,7 @@ from pathlib import Path
 from stacfs.auth.sources import account
 from stacfs.cli.envfile import envfile
 from stacfs.cli.plan import Plan
+from stacfs.cli.trust import trust
 from stacfs.config.load import load
 from stacfs.config.mapped import Mapped
 from stacfs.config.model import Config
@@ -44,6 +45,8 @@ def prepare(
     settings = Config() if config is None else load(config.read_text(), env)
     if isinstance(settings, Invalid):
         return Invalid(f"{config}: {settings.reason}")
+    if config is not None:
+        trust(config, settings.credentials)
     mapped = [_mapped(text) for text in maps]
     refused = next((m for m in mapped if isinstance(m, Invalid)), None)
     if refused is not None:

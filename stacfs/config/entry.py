@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from stacfs.auth.command import Command
 from stacfs.auth.header import Header
 from stacfs.auth.storage import Storage
 from stacfs.config.pc import Pc
@@ -17,5 +18,5 @@ class Entry:
     """
 
     match: str
-    auth: Header | Storage | Pc
+    auth: Header | Storage | Pc | Command
     insecure: bool = False

@@ -1,5 +1,6 @@
 """The config as ``/.stac/config.json`` shows it, without secrets (§9.5)."""
 
+from stacfs.auth.command import Command
 from stacfs.auth.header import Header
 from stacfs.auth.storage import Storage
 from stacfs.config.model import Config
@@ -53,4 +54,6 @@ def _kind(auth: object) -> str:
         return "header"
     if isinstance(auth, Storage):
         return "storage"
+    if isinstance(auth, Command):
+        return "command"
     return "planetary_computer"

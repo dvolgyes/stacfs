@@ -1126,6 +1126,33 @@ stacfs logs in with the account's username and password, and reads data through 
 
 Observed on 2026-12-05 with a test account: login 200, access token 1800 s, refresh token 3600 s, refresh 200; a ranged read of the OData `$value` of `B04_10m` answered 206 with `Content-Range: bytes 0-15/7048503`, without a redirect; the same read without a token answered 401.
 
+**Credential commands.**
+An operator command prints a token for a prefix, for example a cloud CLI:
+
+```yaml
+credentials:
+  - match: https://data.example.com/
+    auth:
+      type: command
+      command: [/usr/bin/gcloud, auth, print-access-token]
+      header: Authorization   # default
+      scheme: Bearer          # default; '' sends the token alone
+      ttl: 3000               # optional: seconds, when the output states no lifetime
+      timeout: 30             # default: seconds
+```
+
+| Item | Rule |
+| -- | -- |
+| Origin | Only the config file can name a command. Catalog JSON, paths, and the agent cannot add one or change its arguments; no request value is put into them. |
+| Run | `argv` list without a shell; the environment and working directory of the mount; no other open file of the mount (`close_fds`); standard input and standard error are those of the mount. A command that runs longer than `timeout` is killed. |
+| Output | Standard output in UTF-8; output longer than 64 KiB is refused after the command ends (it is read in full, so the trusted command bounds the memory). Whitespace is stripped first. Output that then starts with `{` is a JSON object with a string `token` and an optional positive `expires_in` in seconds; other keys are ignored. Any other output is the token. A token is one or more visible ASCII characters (0x21–0x7E), so it cannot end a header line. |
+| Header | `header` (an HTTP token, default `Authorization`) gets `{scheme} {token}`, or the token alone when `scheme` is empty. |
+| First run | At mount start, for each command in list order. A failure stops the mount with the reason. A command that asks for input (for example two-factor) asks while the operator is present. |
+| Renewal | The command runs again `token_refresh_margin_seconds` before the lifetime ends (at most half the lifetime), and at the next request after a 401 (one retry per request). It runs at most once per 30 s; a 401 within 30 s of a run retries once with the held token, because the refused request can have carried an older one. Without a lifetime, a token is used until a 401. A failed run keeps an unexpired token. |
+| Failures | Nonzero exit, timeout, a program that cannot start, or refused output give `EACCES` for requests under the prefix. Messages and the log name the prefix and the failure kind (exit status, timeout, `strerror`, or the refused form), never an argument or the output. |
+| Trust warnings | At mount start, with a command in the config: a config file that another user owns or that group or other users can write, and a program without an absolute path (resolved through `PATH`), each give a warning; the mount continues (owner decision, 2026-12-06). |
+| Secrets | The token and the arguments are kept in memory only, are hidden from reprs, and never appear in a log line, an exception message, a served file, or a cache key. `/.stac/config.json` shows the prefix and `type: command` only. |
+
 ### 9.3 URL policy (D8)
 
 **Normalization (D26).**
@@ -1218,7 +1245,7 @@ Requirements on any transport, observed on real providers (§19.1):
 
 - `${ENV_VAR}` substitution happens at config load.
   A variable that is not set refuses the config with the variable's name; refusals never quote a config value.
-- The repr of a credential hides its secret fields (header value, storage options, subscription key).
+- The repr of a credential hides its secret fields (header value, storage options, subscription key, command arguments, and command tokens).
 - `/.stac/config.json` and logs redact auth fields, URL user info, and query-parameter values.
 - Transport errors name the URL without its query and fragment, and the failure as an HTTP status or exception type.
   They do not chain the transport exception, because its text contains the full, possibly signed, URL.
@@ -1237,7 +1264,10 @@ Requirements on any transport, observed on real providers (§19.1):
 | An `s3://` href names a bucket of a non-AWS S3 service. Copernicus Data Space hrefs are `s3://eodata/…` on `eodata.dataspace.copernicus.eu`; an AWS bucket named `eodata` also exists and belongs to someone else. | Reduced: with the D30 login, Copernicus Data Space data is read through the OData alternate, not through `s3://`. Open for CDSE S3 keys: stacfs must take the endpoint from the asset's `storage:schemes` or from the provider record, and never read a non-AWS bucket from AWS. | Project owner |
 | The CDSE password stays in process memory for the whole mount, so that stacfs can log in again after the refresh token expires (3600 s). A core dump or a process with `ptrace` rights can read it. | Accepted for a user mount; the alternative is a remount every hour. | Project owner |
 | `--cdse-pass` exposes the password to other local users (§9.5). | Accepted at the owner's request; environment and `.env` are the recommended sources. | Project owner |
-| A custom auth header (not `Authorization`) follows a cross-origin redirect; httpx strips only `Authorization`. | Open in the current code; §9.4 check 3 covers it for the new transport. | Project owner |
+| A custom auth header (not `Authorization`) follows a cross-origin redirect; httpx strips only `Authorization`. | Open in the current code; §9.4 check 3 covers it for the new transport. This includes a credential command with a custom `header`. | Project owner |
+| Another local user who can write the config file, or a directory early in `PATH`, chooses the credential command, which runs with the operator's rights. | Accepted at the owner's request: a warning, not a refusal (§9.2). | Project owner |
+| A credential command gets the full environment of the mount, which can hold other secrets (for example `CDSE_PASSWORD`). | Accepted: the operator configures the command; credential CLIs need `HOME`, `PATH`, and their own variables. | Operator |
+| A hanging credential command blocks the requests to its prefix for up to `timeout` seconds; a refused token can give `EACCES` for up to 30 s. | Accepted: bounded by `timeout` and the 30 s run interval; other prefixes are not blocked. | Project owner |
 | libfuse keeps one extra lookup reference for a `READDIRPLUS` entry that does not fit in the reply (open libfuse PR #1666). | Accepted: at most once per path until unmount; the node is not freed early. Track the PR. | Project owner |
 | The kernel fix 9191c2c1a76a (use-after-free in `fuse_direntplus_link`, 2026-11-02) is not in Linux 7.3.6 or 7.3.7. | Accepted: the trigger needs a second dentry alias of a directory inode, and libfuse's high-level API gives one node ID per path, so stacfs does not reach it. Update the kernel when a stable release has the fix. | Operator of the host |
 
@@ -1459,7 +1489,6 @@ The backend logic will be replaced later; that replacement reopens the reuse que
 | Native link-graph view (`children/`, `parent`) | Deferred | Collections and items cover the primary use. |
 | Facets from the aggregation extension | Deferred | Path queries cover selection. |
 | Async backends | Deferred | §14. |
-| `auth_refresh_command`: an operator command that renews a bearer token | Deferred | The built-in providers renew their tokens without it (§9.2). A command is a new execution path on the trusted side; it needs its own contract first: argv without a shell, a timeout, the output format, and redaction. It may only come from the trusted config. |
 
 ---
 

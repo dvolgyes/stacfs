@@ -3,8 +3,12 @@
 import httpx2
 
 from stacfs.auth.cdse import Cdse
+from stacfs.auth.command import Command
 from stacfs.auth.credential import Credential
+from stacfs.auth.helper import Helper
 from stacfs.auth.sas import Sas
+from stacfs.auth.scheme import Auth
+from stacfs.auth.storage import Storage
 from stacfs.config.entry import Entry
 from stacfs.config.pc import Pc
 from stacfs.providers.builtins import BUILTINS
@@ -26,7 +30,8 @@ def credentials(
 
     The Planetary Computer gets anonymous SAS tokens on Azure blob storage
     (D21) and the Copernicus Data Space its login on the download host (D30).
-    A config entry with the same prefix replaces the built-in rule.
+    A config entry with the same prefix replaces the built-in rule. No
+    credential command runs here.
 
     Args:
         entries: The ``credentials`` list of the config.
@@ -39,13 +44,7 @@ def credentials(
         The credentials list of the fetcher.
     """
     found = [
-        Credential(
-            entry.match,
-            Sas(client, key=entry.auth.key, margin=margin)
-            if isinstance(entry.auth, Pc)
-            else entry.auth,
-            entry.insecure,
-        )
+        Credential(entry.match, _signer(entry, client, margin), entry.insecure)
         for entry in entries
     ]
     taken = {entry.match for entry in entries}
@@ -54,3 +53,11 @@ def credentials(
     if BUILTINS["cdse"] in specs and DOWNLOAD not in taken:
         found.append(Credential(DOWNLOAD, cdse))
     return tuple(found)
+
+
+def _signer(entry: Entry, client: httpx2.Client, margin: float) -> Auth | Storage:
+    if isinstance(entry.auth, Pc):
+        return Sas(client, key=entry.auth.key, margin=margin)
+    if isinstance(entry.auth, Command):
+        return Helper(entry.auth, entry.match, margin=margin)
+    return entry.auth

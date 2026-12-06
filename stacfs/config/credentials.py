@@ -3,6 +3,7 @@
 from collections.abc import Callable, Mapping
 from types import MappingProxyType
 
+from stacfs.auth.command import Command
 from stacfs.auth.header import Header
 from stacfs.auth.storage import Storage
 from stacfs.config.entry import Entry
@@ -32,8 +33,10 @@ def credentials(value: object) -> tuple[Entry, ...] | Invalid:
     Each entry has ``match``, ``auth`` with a ``type``, and an optional
     boolean ``allow_insecure``. Auth types: ``header`` (``header``,
     ``value``), ``planetary_computer`` (optional ``subscription_key``),
-    ``aws_profile`` (``profile``), and ``storage`` (``options``, the fsspec
-    ``storage_options``). Refusals name the entry, never a value.
+    ``aws_profile`` (``profile``), ``storage`` (``options``, the fsspec
+    ``storage_options``), and ``command`` (``command``, an argv list, and
+    the optional ``header``, ``scheme``, ``ttl``, and ``timeout``).
+    Refusals name the entry, never a value.
 
     Args:
         value: The parsed list.
@@ -70,11 +73,13 @@ def _entry(item: object, where: str) -> Entry | Invalid:
     return Entry(parts.geturl(), auth, insecure)
 
 
-def _auth(spec: object) -> Header | Storage | Pc | None:
+def _auth(spec: object) -> Header | Storage | Pc | Command | None:
     if not isinstance(spec, dict):
         return None
     kind = spec.get("type")
     rest = {str(key): item for key, item in spec.items() if key != "type"}
+    if kind == "command":
+        return Command.parse(rest)
     if kind == "storage":
         options = rest.get("options")
         if set(rest) != {"options"} or not isinstance(options, dict):

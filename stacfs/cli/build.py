@@ -6,6 +6,7 @@ from contextlib import ExitStack
 from importlib.metadata import version
 from pathlib import Path
 
+import click
 import httpx2
 from loguru import logger
 
@@ -15,6 +16,7 @@ from stacfs.cli.credentials import DOWNLOAD, credentials
 from stacfs.cli.meta import meta
 from stacfs.cli.plan import Plan
 from stacfs.cli.sources import sources
+from stacfs.cli.start import start
 from stacfs.config.model import Config
 from stacfs.data.blocks import Blocks
 from stacfs.data.reader import Reader
@@ -22,6 +24,7 @@ from stacfs.data.spool import Spool
 from stacfs.errorlog import ErrorLog
 from stacfs.errors import StacError
 from stacfs.fs.stacfs import Stacfs
+from stacfs.invalid import Invalid
 from stacfs.names.registry import Names
 from stacfs.net.fetcher import Fetcher
 from stacfs.net.guard import Guard
@@ -42,6 +45,7 @@ def build(plan: Plan, work: Path, stack: ExitStack) -> Stacfs:
 
     When the Copernicus Data Space is enabled with an account, the first
     login happens here; a failure gives a warning and the mount continues.
+    Each credential command runs here once; a failure stops the mount.
 
     Args:
         plan: The checked inputs.
@@ -50,6 +54,9 @@ def build(plan: Plan, work: Path, stack: ExitStack) -> Stacfs:
 
     Returns:
         The FUSE operations; ``destroy`` closes ``stack``.
+
+    Raises:
+        click.ClickException: When a credential command gives no token.
     """
     config = plan.config
     lifetimes = config.limits.lifetimes
@@ -62,9 +69,13 @@ def build(plan: Plan, work: Path, stack: ExitStack) -> Stacfs:
     )
     stack.callback(client.close)
     cdse = Cdse(client, plan.account, margin=lifetimes.margin)
-    found = credentials(
-        config.credentials, plan.specs, client, cdse, margin=lifetimes.margin
+    found = start(
+        credentials(
+            config.credentials, plan.specs, client, cdse, margin=lifetimes.margin
+        )
     )
+    if isinstance(found, Invalid):
+        raise click.ClickException(found.reason)
     fetcher = Fetcher(client, found, config.net)
     log = ErrorLog()
     providers = sources(

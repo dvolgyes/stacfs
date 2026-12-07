@@ -176,7 +176,15 @@ def make(
     }
     results = Results(Search(), ttl=60.0)
     readers = {Reach.PUBLIC: reader}
-    return Mount(sources, Names(), readers, meta, ErrorLog(), results, Queries(most=3))
+    return Mount(
+        sources,
+        Names(),
+        readers,
+        meta,
+        ErrorLog(providers=sources),
+        results,
+        Queries(most=3),
+    )
 
 
 def using(mount: Mount, backend: Backend) -> Mount:

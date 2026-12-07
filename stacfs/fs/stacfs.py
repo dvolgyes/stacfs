@@ -216,7 +216,7 @@ class Stacfs(Surface, Device):
             if isinstance(node, Blob) and node.check is not None:
                 reason = node.check()
                 if reason is not None:
-                    self._mount.log.add(path, reason)
+                    self._mount.log.add(path, reason, code=EIO)
                     raise FuseOSError(EIO)
             if isinstance(node, Zipped):
                 hold = node.unzip.hold(

@@ -36,11 +36,17 @@ def test_stats_count_the_blocks_that_reads_fetch(mount: Mount) -> None:
 
 
 def test_provider(mount: Mount) -> None:
-    assert ls(mount, "/cdse") == ["catalog.json", "conformance.txt", "a%2Fb", "other"]
+    assert ls(mount, "/cdse") == [
+        "catalog.json",
+        "conformance.txt",
+        "status.jsonl",
+        "a%2Fb",
+        "other",
+    ]
     assert (
         cat(mount, "/cdse/conformance.txt") == b"https://api.stacspec.org/v1.0.0/core\n"
     )
-    assert ls(mount, "/nbs") == ["catalog.json", "T", "Nice"]
+    assert ls(mount, "/nbs") == ["catalog.json", "status.jsonl", "T", "Nice"]
     assert b'"id": "root"' in cat(mount, "/nbs/catalog.json")
     assert ls(mount, "/nbs/Nice") == ls(mount, "/cdse/other")
 

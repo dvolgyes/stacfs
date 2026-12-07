@@ -223,3 +223,15 @@ def test_lookups_in_one_directory_run_in_parallel(tmp_path: Path) -> None:
         spent = time.monotonic() - began
     assert not any(found)
     assert spent < 3 * PAUSE
+
+
+def test_a_status_file_is_read_fresh(tmp_path: Path) -> None:
+    """The kernel keeps attributes for 10 s; the read must not stop at the old size."""
+    with mounted(tmp_path) as mnt:
+        status = mnt / "cdse" / "status.jsonl"
+        assert status.read_bytes() == b""
+        assert not (mnt / "cdse" / "?q=limit=0").exists()
+        found = status.read_bytes()
+    assert {json.loads(line)["path"] for line in found.splitlines()} == {
+        "/cdse/?q=limit=0"
+    }

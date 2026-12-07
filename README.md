@@ -58,6 +58,7 @@ Always quote query paths: an unquoted `?` or `&` changes the meaning of the comm
 /.stac/providers.json             providers and their status
 /.stac/errors.log                 the last 100 errors
 /{provider}/catalog.json
+/{provider}/status.jsonl                     the last 500 errors of the provider, as JSON lines
 /{provider}/{coll}/collection.json
 /{provider}/{coll}/{id}/item.json
 /{provider}/{coll}/{id}/properties/{key}

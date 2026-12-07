@@ -154,6 +154,7 @@ Dependency rules:
 ├── ?q=EXPR/                   query directory over all providers (§6)
 └── {provider}/                built-in or mapped provider (§3.1)
     ├── catalog.json           root object, normalized (§9.3)
+    ├── status.jsonl           the last 500 errors of this provider, as JSON lines (§12)
     ├── conformance.txt        API only: one conformance class per line
     ├── queryables.json        API only, when the server offers it
     ├── ?q=EXPR/               query directory over this provider
@@ -261,7 +262,7 @@ Providers come from three sources:
 
    The host of each root URL is resolved once at mount, and its addresses give the category of the provider (§9.3).
    A root that does not resolve, or resolves to no usable address, refuses the whole mount with an error that names the provider.
-   After the mount, a root that stops resolving fails only the operation that needs it.
+   After the mount, a root that stops resolving fails only the operation that needs it, and the reason goes to `/{p}/status.jsonl` (§12).
 
 3. **Config providers:** entries under `providers:` in the config file, with the same `name` and `target` fields as `--map`.
 
@@ -1561,6 +1562,16 @@ Without it, mfusepy returns `EINVAL` for any uncaught exception (`mfusepy._wrapp
 An errno carries no reason.
 Result sets report reasons in `status.json` (D11).
 `/.stac/errors.log` (D12) keeps the last 100 errors with time, path, URL (redacted), HTTP status, and message.
+
+**Provider status.** `/{p}/status.jsonl` keeps the last 500 errors of the provider `p` in memory, oldest first.
+Each line is a JSON object with `time` (UTC), `path`, `errno` (its symbolic name, or `null` for a note that failed no operation), and `message`.
+An error belongs to `p` when its path is below `/{p}/`, also after root query segments (`/?q=…/{p}/…`), or when the provider itself reports it (`/{p}`).
+The same error also goes to `/.stac/errors.log`.
+The file is always listed, and is empty while the provider has no errors.
+A collection named `status.jsonl` is hidden, as one named `catalog.json` is.
+The file grows while the kernel keeps its old size for 10 s (§11), so `open` sets `direct_io` for it, and its reads skip the page cache.
+Each open reads one snapshot of the lines.
+A provider root that stops resolving or answering after mount fails the operation that needs it with its errno (`EIO`, `EACCES`), and the reason goes to this file (§3.1).
 
 **Live counts.** `/.stac/stats.json` shows what the mount sent and read since it started, so an agent can see the cost of its own reads.
 One `Tally` per mount holds the counts; `build` creates it and passes it to the guard, the transport, and the block cache.

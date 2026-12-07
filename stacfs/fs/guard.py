@@ -57,11 +57,13 @@ class Guard:
             return
         if isinstance(error, StacError):
             if error.message:
-                self._log.add(self._path, error.message)
+                self._log.add(self._path, error.message, code=error.code)
             raise FuseOSError(error.code) from None
         if isinstance(error, Exception):
             logger.opt(exception=(kind, error, trace)).error(
                 "callback failed: {}", self._path
             )
-            self._log.add(self._path, f"internal error: {type(error).__name__}")
+            self._log.add(
+                self._path, f"internal error: {type(error).__name__}", code=EIO
+            )
             raise FuseOSError(EIO) from None

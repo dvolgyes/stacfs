@@ -2,6 +2,7 @@
 
 META = ".stac"
 LLMS = "llms.txt"
+STATUS = "status.jsonl"
 RESULT_FILES = (
     "filter.json",
     "status.json",

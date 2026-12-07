@@ -32,6 +32,7 @@ Item IDs in the examples are illustrative; list a directory to see real ones.
 ├── ?q=EXPR/                     a query over all providers (not listed)
 └── {provider}/
     ├── catalog.json             the root document
+    ├── status.jsonl             the last 500 errors of this provider, one JSON object per line
     ├── conformance.txt          STAC API only: one conformance class per line
     ├── queryables.json          STAC API with filter support only
     ├── ?q=EXPR/                 a query over this provider (not listed)
@@ -87,7 +88,9 @@ Item IDs in the examples are illustrative; list a directory to see real ones.
   - A provider whose root is on a private network (`10.x`, `172.16.x` to `172.31.x`, `192.168.x`, IPv6 `fc00::/7`) also follows links to private hosts, and `http` links to private hosts.
   - A provider whose root is on this machine (`127.x`, `0.0.0.0`, `::1`, or a local file) also follows links to this machine, by `http` or `https`.
   - No provider follows `file`, `ftp`, or other links, or links to link-local addresses such as `169.254.169.254`.
-  - A refused link fails the read or listing that needs it with `EACCES`, and the reason goes to `/.stac/errors.log`.
+  - A refused link fails the read or listing that needs it with `EACCES`, and the reason goes to `/.stac/errors.log` and `/{p}/status.jsonl`.
+- A root host name is resolved once, at mount; a name that does not resolve then stops the mount.
+  When a root later stops resolving or answering, each operation that needs it fails (`EIO`), and `/{p}/status.jsonl` says why.
 - Two providers can hold the same acquisition under different item IDs.
   For example, Planetary Computer `S2B_MSIL2A_20260614T101559_R065_T33UUU_20260614T122401` and Copernicus Data Space `S2B_MSIL2A_20260614T101559_N0512_R065_T33UUU_20260614T122401` are one scene.
 
@@ -452,6 +455,18 @@ A name longer than 255 bytes becomes its first 200 bytes, `~`, and 16 hex digits
 
 An errno carries no reason: read `/.stac/errors.log`, whose lines are `time<TAB>path<TAB>reason`, oldest first, the last 100 errors.
 For a query, `status.json` holds the reason.
+
+`/{p}/status.jsonl` holds the last 500 errors of the provider `p`, oldest first, one JSON object per line:
+
+```
+{"time": "2026-12-07T10:15:02Z", "path": "/mpc/sentinel-2-l2a/S2B_1/B04.tif", "errno": "EIO", "message": "GET example.blob.core.windows.net/…: ConnectError"}
+```
+
+- `errno` is the symbolic name of the error that the operation returned, or `null` for a note that failed no operation.
+- An error belongs to `p` when its path is below `/{p}/`, also inside a root query, as in `/?q=limit=10/{p}/…`.
+- Each such error is also in `/.stac/errors.log`.
+- The file is always there, and empty while `p` has no errors.
+- Each read shows the current lines: the kernel does not cache this file, so its listed size can be out of date.
 
 ## The /.stac directory
 

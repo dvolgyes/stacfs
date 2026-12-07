@@ -490,7 +490,7 @@ def test_launch_passes_the_kernel_options(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     seen: list[tuple[tuple[object, ...], dict[str, object]]] = []
-    monkeypatch.setattr(launching, "FUSE", lambda *a, **kw: seen.append((a, kw)))
+    monkeypatch.setattr(launching, "_Direct", lambda *a, **kw: seen.append((a, kw)))
     plan = plan_of(tmp_path, disabled=frozenset(BUILTINS))
     assert isinstance(plan, Plan)
     with ExitStack() as stack:

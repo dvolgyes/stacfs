@@ -82,7 +82,7 @@ def build(plan: Plan, work: Path, stack: ExitStack) -> Stacfs:
     if isinstance(found, Invalid):
         raise click.ClickException(found.reason)
     fetchers, readers = data(made, found, config, work / "spool", stack, tally=tally)
-    log = ErrorLog()
+    log = ErrorLog(providers=(s.name for s in specs))
     providers = sources(
         specs,
         fetchers,

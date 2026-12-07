@@ -9,6 +9,7 @@ from typing import Unpack
 import click
 from loguru import logger
 
+from stacfs.cli.access import epilog
 from stacfs.cli.build import build
 from stacfs.cli.launch import launch
 from stacfs.cli.logs import logs
@@ -41,6 +42,7 @@ def _shown(target: str | Path) -> str:
 
 @click.command(
     help="Mount STAC catalogs at MOUNTPOINT as a directory tree.",
+    epilog=epilog(),
     context_settings={"help_option_names": ["-h", "--help"]},
 )
 @click.argument(

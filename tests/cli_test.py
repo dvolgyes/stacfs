@@ -489,6 +489,19 @@ def test_main_logs_the_mount_and_each_provider_at_info(
     assert all(level != "DEBUG" for level, _ in found)
 
 
+def test_help_names_the_authentication_of_each_provider() -> None:
+    result = CliRunner().invoke(entry.main, ["--help"])
+    assert result.exit_code == 0
+    section = result.output.partition("Authentication")[2]
+    rows = [line.split()[0] for line in section.splitlines() if line[4:5].strip()]
+    assert rows[: len(ALL)] == [spec.name for spec in BUILTINS.values()]
+    for word in ("--cdse-user", "--cdse-pass", USER, PASSWORD, ".env.local", ".env"):
+        assert word in section
+    for kind in ("header", "command", "aws_profile", "storage", "planetary_computer"):
+        assert kind in section
+    assert max(map(len, result.output.splitlines())) <= 80
+
+
 def test_open_is_a_debug_line(tmp_path: Path, records: list[tuple[str, str]]) -> None:
     plan = plan_of(tmp_path, disabled=frozenset(BUILTINS))
     assert isinstance(plan, Plan)

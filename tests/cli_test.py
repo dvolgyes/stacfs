@@ -321,17 +321,19 @@ def test_meta_files() -> None:
         (".stac", "log.jsonl"),
         (".stac", "stats.json"),
     ]
-    settings = files[".stac", "config.json"]()
+    settings = bytes(files[".stac", "config.json"]())
     assert json.loads(settings)["cdse_zip"] is True
     assert SECRET.encode() not in settings
-    assert json.loads(files[".stac", "providers.json"]()) == []
-    assert files["llms.txt",]().startswith(b"# stacfs\n")
-    assert files[".stac", "log.jsonl"]() == b""
+    assert json.loads(bytes(files[".stac", "providers.json"]())) == []
+    assert bytes(files["llms.txt",]()).startswith(b"# stacfs\n")
+    assert bytes(files[".stac", "log.jsonl"]()) == b""
     log.add("/x", "boom")
-    assert json.loads(files[".stac", "log.jsonl"]())["message"] == "boom"
+    assert json.loads(bytes(files[".stac", "log.jsonl"]()))["message"] == "boom"
     tally.host("h.example", "requests")
     assert (
-        json.loads(files[".stac", "stats.json"]())["hosts"]["h.example"]["requests"]
+        json.loads(bytes(files[".stac", "stats.json"]()))["hosts"]["h.example"][
+            "requests"
+        ]
         == 1
     )
 

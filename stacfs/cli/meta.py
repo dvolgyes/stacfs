@@ -13,6 +13,7 @@ from stacfs.config.view import view
 from stacfs.errorlog import ErrorLog
 from stacfs.nodes.source import Source
 from stacfs.paths.reserved import LLMS, LOG, META
+from stacfs.snapshot import Snapshot
 from stacfs.tally import Tally
 
 
@@ -23,7 +24,7 @@ def meta(
     tally: Tally,
     *,
     zips: bool,
-) -> Mapping[tuple[str, ...], Callable[[], bytes]]:
+) -> Mapping[tuple[str, ...], Callable[[], bytes | Snapshot]]:
     """Return the producers of ``/llms.txt`` and of the files in ``/.stac``.
 
     Args:

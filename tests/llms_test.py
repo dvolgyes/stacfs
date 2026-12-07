@@ -125,7 +125,9 @@ def test_every_fixed_name_of_the_mount_is_described(tmp_path: Path) -> None:
 
 
 def _live(config: Config, sources: Mapping[str, Source]) -> str:
-    text = meta(config, sources, ErrorLog(), Tally(), zips=False)[LLMS,]().decode()
+    text = bytes(
+        meta(config, sources, ErrorLog(), Tally(), zips=False)[LLMS,]()
+    ).decode()
     assert text.startswith(HELP)
     return text[len(HELP) :]
 

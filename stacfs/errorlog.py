@@ -3,14 +3,14 @@
 import errno
 import json
 import re
-import threading
 import time
-from collections import deque
 from collections.abc import Iterable
 
 from stacfs.clean import clean
+from stacfs.journal import Journal
 from stacfs.net.redact import redact
 from stacfs.paths.owner import owner
+from stacfs.snapshot import Snapshot
 
 URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s\"'<>]+")
 
@@ -19,19 +19,20 @@ class ErrorLog:
     """A bounded, thread-safe log of recent errors, for the mount and each provider.
 
     Each error is one JSON line, kept once and shared by the mount log and
-    the log of its provider. URLs in the path and message lose their user
-    info and query values, so no credential reaches a log.
+    the log of its provider. A read takes a snapshot of the lines without a
+    copy. URLs in the path and message lose their user info and query
+    values, so no credential reaches a log.
 
-    :ivar _lines: The lines of the mount, oldest first.
-    :ivar _providers: The lines of each provider, oldest first.
+    :ivar _lines: The lines of the mount.
+    :ivar _providers: The lines of each provider.
+    :ivar _none: The empty log of a name that is not a provider.
     :ivar _names: The provider names.
-    :ivar _lock: Guards the lines.
     """
 
-    _lines: deque[bytes]
-    _providers: dict[str, deque[bytes]]
+    _lines: Journal
+    _providers: dict[str, Journal]
+    _none: Journal
     _names: frozenset[str]
-    _lock: threading.Lock
 
     def __init__(
         self,
@@ -47,10 +48,10 @@ class ErrorLog:
             providers: The provider names; a path below one also goes to its log.
             kept: Number of lines of each provider kept.
         """
-        self._lines = deque(maxlen=size)
-        self._names = frozenset(providers)
-        self._providers = {n: deque(maxlen=kept) for n in self._names}
-        self._lock = threading.Lock()
+        self._lines = Journal(size)
+        self._providers = {n: Journal(kept) for n in providers}
+        self._none = Journal(1)
+        self._names = frozenset(self._providers)
 
     def add(self, path: str, message: str, *, code: int | None = None) -> None:
         """Record an error.
@@ -69,22 +70,20 @@ class ErrorLog:
             "message": _safe(message),
         }
         line = json.dumps(found).encode() + b"\n"
-        with self._lock:
-            self._lines.append(line)
-            if name is not None:
-                self._providers[name].append(line)
+        self._lines.append(line)
+        if name is not None:
+            self._providers[name].append(line)
 
-    def lines(self) -> bytes:
+    def lines(self) -> Snapshot:
         """Return every kept line of the mount, oldest first.
 
         Each line is an object with ``time`` (UTC), ``provider`` (or
         ``null``), ``path``, ``errno`` (its symbolic name, or ``null``), and
         ``message``.
         """
-        with self._lock:
-            return b"".join(self._lines)
+        return self._lines.snapshot()
 
-    def status(self, name: str) -> bytes:
+    def status(self, name: str) -> Snapshot:
         """Return the kept lines of the provider ``name``, oldest first.
 
         Args:
@@ -93,8 +92,7 @@ class ErrorLog:
         Returns:
             The lines, as :meth:`lines` gives them; empty for an unknown name.
         """
-        with self._lock:
-            return b"".join(self._providers.get(name, ()))
+        return self._providers.get(name, self._none).snapshot()
 
 
 def _safe(text: str) -> str:

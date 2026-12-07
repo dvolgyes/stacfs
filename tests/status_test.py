@@ -18,7 +18,7 @@ WORD = "hunter2"
 
 def lines(log: ErrorLog, name: str | None = None) -> list[dict[str, object]]:
     found = log.lines() if name is None else log.status(name)
-    return [json.loads(line) for line in found.splitlines()]
+    return [json.loads(line) for line in bytes(found).splitlines()]
 
 
 def test_an_error_goes_to_the_status_of_its_provider() -> None:
@@ -52,8 +52,8 @@ def test_a_name_that_is_not_a_provider_keeps_no_status() -> None:
     log = ErrorLog(providers=PROVIDERS)
     log.add("/nope/x", "m")
     log.add("/?q=a/nope/x", "m")
-    assert log.status("nope") == b""
-    assert log.status("mpc") == b""
+    assert bytes(log.status("nope")) == b""
+    assert bytes(log.status("mpc")) == b""
 
 
 def test_each_provider_lists_its_status_file(tmp_path: Path) -> None:
@@ -85,8 +85,8 @@ def test_each_provider_lists_its_status_file(tmp_path: Path) -> None:
 def test_no_log_holds_a_credential_of_a_url(secret: str) -> None:
     log = ErrorLog(providers=PROVIDERS)
     log.add(f"/mpc/{secret}", f"GET {secret}: HTTP 500", code=EIO)
-    assert WORD.encode() not in log.lines()
-    assert WORD.encode() not in log.status("mpc")
+    assert WORD.encode() not in bytes(log.lines())
+    assert WORD.encode() not in bytes(log.status("mpc"))
     assert "data.example" in str(lines(log)) or "bucket" in str(lines(log))
 
 

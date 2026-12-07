@@ -34,6 +34,7 @@ from stacfs.providers.spec import Spec
 from stacfs.query.model import Query
 from stacfs.results.registry import Results
 from stacfs.search.queries import Queries
+from stacfs.snapshot import Snapshot
 from stacfs.tally import Tally
 
 TIF = "https://data.example/x/B04.tif"
@@ -171,7 +172,7 @@ def make(
         "nbs": Source(Spec("nbs", "https://y/", titles=True), Backend()),
     }
     log = ErrorLog(providers=sources)
-    meta: dict[tuple[str, ...], Callable[[], bytes]] = {
+    meta: dict[tuple[str, ...], Callable[[], bytes | Snapshot]] = {
         (LLMS,): lambda: b"# guide\n",
         (META, LOG): log.lines,
         (META, "stats.json"): tally.json,
@@ -221,10 +222,10 @@ def ls(mount: Mount, path: str) -> list[str]:
 def cat(mount: Mount, path: str) -> bytes:
     found = node(mount, path)
     assert isinstance(found, Blob), found
-    return found.data
+    return bytes(found.data)
 
 
 def logged(log: ErrorLog) -> str:
     """Return the lines of ``log`` as ``path<TAB>message`` lines, oldest first."""
-    found = (json.loads(line) for line in log.lines().splitlines())
+    found = (json.loads(line) for line in bytes(log.lines()).splitlines())
     return "".join(f"{f['path']}\t{f['message']}\n" for f in found)

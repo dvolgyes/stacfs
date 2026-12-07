@@ -1571,8 +1571,10 @@ Before a line is kept, each URL in its path and message loses its user info and 
 `status.jsonl` is always listed, and is empty while the provider has no errors.
 A collection named `status.jsonl` is hidden, as one named `catalog.json` is.
 The logs grow while the kernel keeps their old size for 10 s (§11), so `open` sets `direct_io` for them, and their reads skip the page cache.
-Each `getattr` and `open` builds one snapshot of the lines.
-A full mount log is costly, measured with 262-byte lines: about 375 MiB kept, and each `getattr` or `open` builds a 250 MiB snapshot in 0.3 s.
+Each log is a `Journal`: a list of lines with the absolute end offset of each line, so the log is appended to and never rebuilt.
+Each `getattr` and `open` takes a `Snapshot`, which is only the start and end offsets, and each `read` joins only the lines of its range, found by binary search.
+Dropped lines leave memory in batches of up to 1,024 lines; a read of a range that is already dropped returns no bytes.
+Measured with 1,000,000 lines of about 250 bytes: about 300 MiB kept, 22 µs for a snapshot, and 250 µs for a 128 KiB read.
 A provider root that stops resolving or answering after mount fails the operation that needs it with its errno (`EIO`, `EACCES`), and the reason goes to this file (§3.1).
 
 **Live counts.** `/.stac/stats.json` shows what the mount sent and read since it started, so an agent can see the cost of its own reads.

@@ -10,6 +10,7 @@ from stacfs.net.reach import Reach
 from stacfs.nodes.source import Source
 from stacfs.results.registry import Results
 from stacfs.search.queries import Queries
+from stacfs.snapshot import Snapshot
 
 
 @dataclass(frozen=True)
@@ -29,7 +30,7 @@ class Mount:
     sources: Mapping[str, Source]
     names: Names
     readers: Mapping[Reach, Reader]
-    meta: Mapping[tuple[str, ...], Callable[[], bytes]]
+    meta: Mapping[tuple[str, ...], Callable[[], bytes | Snapshot]]
     log: ErrorLog
     results: Results
     queries: Queries

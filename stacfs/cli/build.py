@@ -34,6 +34,7 @@ from stacfs.products.tree import tree
 from stacfs.providers.builtins import BUILTINS
 from stacfs.results.registry import Results
 from stacfs.search.queries import Queries
+from stacfs.tally import Tally
 from stacfs.zips.cache import ZipCache
 from stacfs.zips.space import Space
 from stacfs.zips.unzip import Unzip
@@ -59,8 +60,9 @@ def build(plan: Plan, work: Path, stack: ExitStack) -> Stacfs:
     """
     config = plan.config
     lifetimes = config.limits.lifetimes
+    tally = Tally()
     client = httpx2.Client(
-        transport=Guarded(Guard(config.private)),
+        transport=Guarded(Guard(config.private, tally=tally)),
         timeout=config.net.timeout,
         headers={"User-Agent": f"stacfs/{version('stacfs')}"},
         follow_redirects=False,
@@ -81,7 +83,7 @@ def build(plan: Plan, work: Path, stack: ExitStack) -> Stacfs:
     )
     if isinstance(found, Invalid):
         raise click.ClickException(found.reason)
-    fetcher, reader = data(client, found, config, work / "spool", stack)
+    fetcher, reader = data(client, found, config, work / "spool", stack, tally=tally)
     log = ErrorLog()
     providers = sources(
         plan.specs,
@@ -96,18 +98,17 @@ def build(plan: Plan, work: Path, stack: ExitStack) -> Stacfs:
             _unzip(fetcher, config, work / "zips", stack),
         ),
     )
-    results = Results(
-        config.limits.search,
-        ttl=lifetimes.result,
-        run=stack.enter_context(closing(Pool(2, "stacfs-pages"))),
-    )
     mount = Mount(
         providers,
         Names(),
         reader,
-        meta(config, providers, log, zips=plan.zips),
+        meta(config, providers, log, tally, zips=plan.zips),
         log,
-        results,
+        Results(
+            config.limits.search,
+            ttl=lifetimes.result,
+            run=stack.enter_context(closing(Pool(2, "stacfs-pages"))),
+        ),
         Queries(most=config.limits.search.dirs),
     )
     if plan.account and BUILTINS["cdse"] in plan.specs:

@@ -3,12 +3,14 @@
 import socket
 from collections.abc import Iterable
 from errno import EACCES
+from functools import partial
 
 import httpcore2
 
 from stacfs.errors import StacError
 from stacfs.net.address import public
 from stacfs.net.shut import Shut
+from stacfs.tally import Tally
 
 type Options = Iterable[httpcore2.SOCKET_OPTION] | None
 
@@ -22,18 +24,23 @@ class Guard(httpcore2.SyncBackend):
 
     :ivar trusted: Host names that may resolve to any address: the hosts of
         provider roots and ``allow_private_hosts``.
+    :ivar tally: Counts the connections and the bytes received per host.
     """
 
     trusted: frozenset[str]
+    tally: Tally
 
-    def __init__(self, trusted: frozenset[str]) -> None:
+    def __init__(self, trusted: frozenset[str], *, tally: Tally | None = None) -> None:
         """Create the backend.
 
         Args:
             trusted: Host names, lowercase, that may resolve to any address.
+            tally: Counts the connections and the bytes received per host;
+                ``None`` counts into a tally of its own.
         """
         super().__init__()
         self.trusted = trusted
+        self.tally = tally or Tally()
 
     def connect_tcp(
         self,
@@ -67,8 +74,8 @@ class Guard(httpcore2.SyncBackend):
         allowed = [a for a in addresses if host.lower() in self.trusted or public(a)]
         if not allowed:
             raise StacError(EACCES, f"{host} resolves to a non-public address")
-        return Shut(
-            super().connect_tcp(
-                allowed[0], port, timeout, local_address, socket_options
-            )
+        stream = super().connect_tcp(
+            allowed[0], port, timeout, local_address, socket_options
         )
+        self.tally.host(host, "connections")
+        return Shut(stream, partial(self.tally.received, host))

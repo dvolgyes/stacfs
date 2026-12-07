@@ -5,6 +5,7 @@ from collections import Counter
 from collections.abc import Callable
 
 from stacfs.data.blocks import Key
+from stacfs.tally import Tally
 
 
 class Ledger:
@@ -15,19 +16,26 @@ class Ledger:
         ``False`` while its job waits or runs.
     :ivar _handles: Open file handle to its URL.
     :ivar _open: URL to its number of open file handles.
+    :ivar _tally: Counts the prefetched blocks and those that a read used.
     """
 
     _lock: threading.Lock
     _budget: dict[Key, bool]
     _handles: dict[int, str]
     _open: Counter[str]
+    _tally: Tally
 
-    def __init__(self) -> None:
-        """Create an empty ledger."""
+    def __init__(self, tally: Tally) -> None:
+        """Create an empty ledger.
+
+        Args:
+            tally: Counts the prefetched blocks and those that a read used.
+        """
         self._lock = threading.Lock()
         self._budget = {}
         self._handles = {}
         self._open = Counter()
+        self._tally = tally
 
     def opened(self, handle: int, url: str) -> None:
         """Record that ``handle`` reads ``url``."""
@@ -55,6 +63,7 @@ class Ledger:
             for i in blocks:
                 if self._budget.get((url, i)):
                     del self._budget[url, i]
+                    self._tally.blocks("prefetch_used")
 
     def reserve(
         self, keys: list[Key], most: int, held: Callable[[Key], bool]
@@ -84,6 +93,7 @@ class Ledger:
         """Record that a prefetched block was stored; call before the cache sees it."""
         with self._lock:
             self._budget[key] = True
+        self._tally.blocks("prefetched")
 
     def free(self, keys: list[Key]) -> None:
         """End the reservations of ``keys`` that were not stored."""

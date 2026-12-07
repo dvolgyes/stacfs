@@ -149,7 +149,8 @@ Dependency rules:
 ├── .stac/
 │   ├── config.json            resolved config, secrets redacted (§9.5)
 │   ├── providers.json         providers, their source and kind, connection status
-│   └── errors.log             last N errors (D12)
+│   ├── errors.log             last N errors (D12)
+│   └── stats.json             live counts: requests per host, bytes, connections, block cache use (§12)
 ├── ?q=EXPR/                   query directory over all providers (§6)
 └── {provider}/                built-in or mapped provider (§3.1)
     ├── catalog.json           root object, normalized (§9.3)
@@ -1522,6 +1523,25 @@ Without it, mfusepy returns `EINVAL` for any uncaught exception (`mfusepy._wrapp
 An errno carries no reason.
 Result sets report reasons in `status.json` (D11).
 `/.stac/errors.log` (D12) keeps the last 100 errors with time, path, URL (redacted), HTTP status, and message.
+
+**Live counts.** `/.stac/stats.json` shows what the mount sent and read since it started, so an agent can see the cost of its own reads.
+One `Tally` per mount holds the counts; `build` creates it and passes it to the guard, the transport, and the block cache.
+The counts start at mount and never reset.
+
+| Count | Where it is counted |
+| -- | -- |
+| `connections` per host | `Guard.connect_tcp`, after the address check |
+| `requests`, `1xx` to `5xx`, `failed` per host | `Guarded.handle_request`: each request that httpx sends, so each redirect hop and each retry; `failed` is any error before the reply headers: a transport error, or a connection that the guard refuses |
+| `received_bytes` per host | `Shut.read`: the HTTP bytes received, with headers; after `start_tls` the stream gives decrypted bytes, so TLS records and the handshake are not counted |
+| `hits`, `fetched` | `cached()`: blocks that a read found, and blocks that reads fetched |
+| `prefetched`, `prefetch_used` | The prefetch ledger: blocks stored by a background fetch, and those that a read then used |
+
+- The file shows host names only, never paths, queries, or tokens.
+- Host names come from catalog hrefs, which are untrusted, so at most 256 hosts are named; the others count together as `(other hosts)`.
+- Requests that fsspec sends for a `Storage` credential (`storage` or `aws_profile`, §9.4) do not go through the guard and are not counted per host; their blocks are counted.
+- Prefetched blocks that the cache evicts unread are not counted apart: the ledger finds them only lazily, at its next reservation, so such a count would lag.
+  `prefetched` minus `prefetch_used` gives the unused read-ahead.
+- The time spent in requests is not counted: the transport sees only the time to the reply headers, and a body is read later, by the caller.
 
 ---
 

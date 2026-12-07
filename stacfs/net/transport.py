@@ -4,6 +4,7 @@ import httpcore2
 import httpx2
 
 from stacfs.net.guard import Guard
+from stacfs.tally import Tally
 
 
 class Guarded(httpx2.HTTPTransport):
@@ -16,10 +17,16 @@ class Guarded(httpx2.HTTPTransport):
     pauses between files does not pay a new TLS handshake; a connection that
     the server closed first is not reused.
 
+    Each request is counted in the guard's tally, by host and by status
+    class; a request that ends without a reply, for any reason, counts as
+    ``failed``.
+
     :ivar _pool: The connection pool, with the guard as network backend.
+    :ivar _tally: The guard's tally.
     """
 
     _pool: httpcore2.ConnectionPool | httpcore2.HTTPProxy | httpcore2.SOCKSProxy
+    _tally: Tally
 
     def __init__(self, guard: Guard, *, connections: int = 64) -> None:
         """Create the transport.
@@ -37,3 +44,24 @@ class Guarded(httpx2.HTTPTransport):
             keepalive_expiry=90.0,
             network_backend=guard,
         )
+        self._tally = guard.tally
+
+    def handle_request(self, request: httpx2.Request) -> httpx2.Response:
+        """Send ``request`` and count it.
+
+        Args:
+            request: The request.
+
+        Returns:
+            The reply, its body not read yet.
+        """
+        host = request.url.host
+        self._tally.host(host, "requests")
+        reply = None
+        try:
+            reply = super().handle_request(request)
+        finally:
+            self._tally.host(
+                host, "failed" if reply is None else f"{reply.status_code // 100}xx"
+            )
+        return reply

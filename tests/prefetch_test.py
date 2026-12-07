@@ -1,5 +1,6 @@
 """Background prefetch for sequential reads: the next block, then 8 MiB windows (§8.4)."""
 
+import json
 from collections.abc import Callable
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from stacfs.data.spool import Spool
 from stacfs.net.measure import Measure
 from stacfs.net.sink import Sink
 from stacfs.net.window import Window
+from stacfs.tally import Tally
 
 URL = "https://data.example/c.tif"
 DATA = (bytes(range(251)) * (80 * BLOCK // 251 + 1))[: 80 * BLOCK]
@@ -125,6 +127,27 @@ def test_three_consecutive_blocks_fetch_the_next_one_ahead(tmp_path: Path) -> No
     store.reads.clear()
     assert tail(r, 13) == DATA[13 * BLOCK + TAIL : 14 * BLOCK]
     assert not store.reads
+
+
+def test_the_tally_counts_hits_fetches_and_used_prefetches(tmp_path: Path) -> None:
+    tally = Tally()
+    spool = Spool(tmp_path, size=len(DATA), largest=len(DATA))
+    r = Reader(
+        Store(),
+        Blocks.sized(1 << 30, tally=tally),
+        spool,
+        ttl=60.0,
+        clock=Clock(),
+        run=lambda job: job(),
+    )
+    for block in (10, 11, 12, 13, 13):
+        _ = tail(r, block)
+    assert json.loads(tally.json())["blocks"] == {
+        "hits": 2,
+        "fetched": 3,
+        "prefetched": 2,
+        "prefetch_used": 1,
+    }
 
 
 def test_two_blocks_fetch_nothing_ahead(tmp_path: Path) -> None:

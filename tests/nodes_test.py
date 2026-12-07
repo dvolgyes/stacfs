@@ -1,5 +1,6 @@
 """Nodes of the direct mapping: root, providers, collections, items, assets (§3, §4, §7, §8)."""
 
+import json
 from errno import EIO, ENOENT
 from pathlib import Path
 
@@ -19,9 +20,18 @@ def mount(tmp_path: Path) -> Mount:
 
 def test_root_and_meta(mount: Mount) -> None:
     assert ls(mount, "/") == [".stac", "llms.txt", "cdse", "nbs"]
-    assert ls(mount, "/.stac") == ["errors.log"]
+    assert ls(mount, "/.stac") == ["errors.log", "stats.json"]
     assert cat(mount, "/llms.txt") == b"# guide\n"
     assert cat(mount, "/.stac/errors.log") == b""
+
+
+def test_stats_count_the_blocks_that_reads_fetch(mount: Mount) -> None:
+    before = json.loads(cat(mount, "/.stac/stats.json"))["blocks"]
+    for _ in range(2):
+        assert mount.reader.read(TIF, 0, len(DATA), len(DATA)) == DATA
+    after = json.loads(cat(mount, "/.stac/stats.json"))["blocks"]
+    assert (before["fetched"], before["hits"]) == (0, 0)
+    assert (after["fetched"], after["hits"]) == (1, 1)
 
 
 def test_provider(mount: Mount) -> None:

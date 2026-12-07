@@ -76,7 +76,7 @@ class Prefetch:
         self._run = run
         self._streaks = Memo(Bound(items=4096))
         self._tiled = Memo(Bound(items=4096))
-        self._ledger = Ledger()
+        self._ledger = Ledger(blocks.tally)
         self._clock = clock
 
     def opened(self, handle: int, url: str) -> None:

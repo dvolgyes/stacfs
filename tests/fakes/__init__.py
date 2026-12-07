@@ -32,6 +32,7 @@ from stacfs.providers.spec import Spec
 from stacfs.query.model import Query
 from stacfs.results.registry import Results
 from stacfs.search.queries import Queries
+from stacfs.tally import Tally
 
 TIF = "https://data.example/x/B04.tif"
 ZIP = (
@@ -150,9 +151,10 @@ def make(
 ) -> Mount:
     """Build a mount with providers ``cdse`` (an API) and ``nbs`` (titled folders)."""
     remote = remote or Remote()
+    tally = Tally()
     reader = Reader(
         remote,
-        Blocks.sized(cache),
+        Blocks.sized(cache, tally=tally),
         Spool(tmp_path, size=1 << 20, largest=1 << 20),
         ttl=60.0,
         run=run,
@@ -169,6 +171,7 @@ def make(
     meta: dict[tuple[str, ...], Callable[[], bytes]] = {
         (LLMS,): lambda: b"# guide\n",
         (META, "errors.log"): bytes,
+        (META, "stats.json"): tally.json,
     }
     results = Results(Search(), ttl=60.0)
     return Mount(sources, Names(), reader, meta, ErrorLog(), results, Queries(most=3))

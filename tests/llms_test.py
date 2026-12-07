@@ -24,6 +24,7 @@ from stacfs.providers.builtins import BUILTINS
 from stacfs.providers.spec import Spec
 from stacfs.query.body import body
 from stacfs.query.segment import PREFIXES, Segment
+from stacfs.tally import Tally
 from tests.fakes import Backend, make, node
 
 SECRET = "s3cr3t-value"  # pragma: allowlist secret
@@ -124,7 +125,7 @@ def test_every_fixed_name_of_the_mount_is_described(tmp_path: Path) -> None:
 
 
 def _live(config: Config, sources: Mapping[str, Source]) -> str:
-    text = meta(config, sources, ErrorLog(), zips=False)[LLMS,]().decode()
+    text = meta(config, sources, ErrorLog(), Tally(), zips=False)[LLMS,]().decode()
     assert text.startswith(HELP)
     return text[len(HELP) :]
 

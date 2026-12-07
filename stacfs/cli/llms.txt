@@ -27,7 +27,8 @@ Item IDs in the examples are illustrative; list a directory to see real ones.
 ├── .stac/                       files about the mount itself
 │   ├── config.json              the settings, without secrets
 │   ├── providers.json           each provider: name, target, kind, status
-│   └── errors.log               the last 100 errors
+│   ├── errors.log               the last 100 errors
+│   └── stats.json               live counts: requests, bytes, connections, block cache use
 ├── ?q=EXPR/                     a query over all providers (not listed)
 └── {provider}/
     ├── catalog.json             the root document
@@ -451,6 +452,14 @@ For a query, `status.json` holds the reason.
 - `config.json`: the settings of this mount, without secrets: network limits, search and cache limits, the providers, the asset rename rules (`asset_names`), the band table rows (`asset_bands`), and `cdse_zip`.
 - `providers.json`: each provider with its name, target, kind, and status; reading it checks that each root document can be read.
 - `errors.log`: the last 100 errors.
+- `stats.json`: live counts since the mount started; they never reset.
+  Read it before and after a command to see what the command cost.
+  - `since`: the UTC time when counting started.
+  - `hosts`: for each host name (no paths, no queries): `connections` opened, `requests` sent (each redirect hop and each retry counts), replies by status class `1xx` to `5xx`, `failed` requests that got no reply (connection error, timeout, a host refused by policy), and `received_bytes`, the HTTP bytes received, headers included, TLS overhead not.
+    At most 256 hosts are named; the others count together as `(other hosts)`.
+  - `blocks`: block cache use: `hits` (blocks a read found in the cache), `fetched` (blocks that reads fetched), `prefetched` (blocks fetched ahead in the background), and `prefetch_used` (prefetched blocks that a read used later).
+    `prefetched` minus `prefetch_used` is the read-ahead that no read has used yet.
+  - Object stores with a `storage` or `aws_profile` credential are read through fsspec: their requests are not counted per host, but their blocks are.
 
 ## Recipes
 
@@ -525,4 +534,12 @@ Find out why something failed:
 ```
 tail -5 .stac/errors.log
 cat .stac/providers.json
+```
+
+See what a command cost:
+
+```
+cat .stac/stats.json > before.json
+gdalinfo -stats 'earth_search/sentinel-2-l2a/S2B_33UUU_20240614_0_L2A/red.tif'
+cat .stac/stats.json
 ```

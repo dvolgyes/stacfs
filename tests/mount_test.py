@@ -168,11 +168,17 @@ def walks(tmp_path_factory: pytest.TempPathFactory) -> tuple[Walk, Walk]:
 
 
 def settled(rows: dict[str, Row]) -> set[str]:
-    """Return the directories, symlinks, and JSON files of the walk."""
+    """Return the directories, symlinks, and JSON files of the walk.
+
+    The files of ``/.stac`` change while the mount runs, so their folder
+    gives no attributes ahead and they are left out.
+    """
     return {
         path
         for path, row in rows.items()
-        if row[0] != "error" and (not st.S_ISREG(int(row[0])) or path.endswith(".json"))
+        if row[0] != "error"
+        and not path.startswith("/.stac/")
+        and (not st.S_ISREG(int(row[0])) or path.endswith(".json"))
     }
 
 

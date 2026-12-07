@@ -2,6 +2,7 @@
 
 import socket
 import ssl
+from collections.abc import Callable
 from contextlib import suppress
 
 import httpcore2
@@ -14,17 +15,23 @@ class Shut(httpcore2.NetworkStream):
     socket, so a request in progress would wait for its timeout at unmount.
 
     :ivar _inner: The wrapped stream.
+    :ivar _received: Counts the bytes read.
     """
 
     _inner: httpcore2.NetworkStream
+    _received: Callable[[int], None]
 
-    def __init__(self, inner: httpcore2.NetworkStream) -> None:
+    def __init__(
+        self, inner: httpcore2.NetworkStream, received: Callable[[int], None]
+    ) -> None:
         """Wrap a connected stream.
 
         Args:
             inner: The stream to wrap.
+            received: Called with the size of each read.
         """
         self._inner = inner
+        self._received = received
 
     def read(
         self,
@@ -40,7 +47,9 @@ class Shut(httpcore2.NetworkStream):
         Returns:
             The bytes read; empty at the end of the stream.
         """
-        return self._inner.read(max_bytes, timeout)
+        data = self._inner.read(max_bytes, timeout)
+        self._received(len(data))
+        return data
 
     def write(
         self,
@@ -83,7 +92,10 @@ class Shut(httpcore2.NetworkStream):
         Returns:
             The TLS stream, wrapped as well.
         """
-        return Shut(self._inner.start_tls(ssl_context, server_hostname, timeout))
+        return Shut(
+            self._inner.start_tls(ssl_context, server_hostname, timeout),
+            self._received,
+        )
 
     def get_extra_info(self, info: str) -> object:
         """Return the information of the wrapped stream.

@@ -46,6 +46,7 @@ from stacfs.nodes.source import Source
 from stacfs.products.tree import tree
 from stacfs.providers.builtins import BUILTINS
 from stacfs.providers.spec import Spec
+from stacfs.tally import Tally
 from stacfs.zips.cache import ZipCache
 from stacfs.zips.space import Space
 from stacfs.zips.unzip import Unzip
@@ -300,12 +301,14 @@ def test_providers_json_shows_status() -> None:
 def test_meta_files() -> None:
     log = ErrorLog()
     config = Config(credentials=(Entry("https://own.example/", Header("X", SECRET)),))
-    files = meta(config, {}, log, zips=True)
+    tally = Tally()
+    files = meta(config, {}, log, tally, zips=True)
     assert list(files) == [
         ("llms.txt",),
         (".stac", "config.json"),
         (".stac", "providers.json"),
         (".stac", "errors.log"),
+        (".stac", "stats.json"),
     ]
     settings = files[".stac", "config.json"]()
     assert json.loads(settings)["cdse_zip"] is True
@@ -315,6 +318,11 @@ def test_meta_files() -> None:
     assert files[".stac", "errors.log"]() == b""
     log.add("/x", "boom")
     assert files[".stac", "errors.log"]().endswith(b"\t/x\tboom\n")
+    tally.host("h.example", "requests")
+    assert (
+        json.loads(files[".stac", "stats.json"]())["hosts"]["h.example"]["requests"]
+        == 1
+    )
 
 
 class Launched:

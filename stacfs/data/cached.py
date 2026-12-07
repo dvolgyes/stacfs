@@ -36,6 +36,7 @@ def cached(
             found = None if i in got else blocks.memo.find((url, i))
             if found is not None:
                 got[i] = found[0]
+                blocks.tally.blocks("hits")
         mine, theirs = blocks.flights.claim((url, i) for i in span if i not in got)
         try:
             fetched = _fetch(blocks, url, [i for _, i in mine], total, fetch)
@@ -64,6 +65,7 @@ def _fetch(
         for i in run:
             got[i] = data[(i - run.start) * BLOCK : (i - run.start + 1) * BLOCK]
             blocks.memo.put((url, i), got[i])
+        blocks.tally.blocks("fetched", amount=len(run))
     return got
 
 

@@ -1,6 +1,7 @@
 """Transport primitives: address policy, guard, redaction, retry, ranges (§8.2, §9)."""
 
 import http.server
+import json
 import socket
 import threading
 from collections.abc import Iterator
@@ -21,6 +22,7 @@ from stacfs.net.redact import redact
 from stacfs.net.retry import wait
 from stacfs.net.transport import Guarded
 from stacfs.net.window import Window
+from stacfs.tally import Tally
 
 
 @pytest.mark.parametrize(
@@ -160,6 +162,52 @@ def test_small_replies_keep_the_connection(keepalive: Counted) -> None:
         assert fetcher.json(f"{base}/busy") == {"ok": True}
         assert fetcher.json(f"{base}/doc") == {"ok": True}
     assert keepalive.connections == 1
+
+
+def test_requests_are_counted_by_host_and_status_class(keepalive: Counted) -> None:
+    tally = Tally()
+    base = f"http://127.0.0.1:{keepalive.server_address[1]}"
+    guarded = Guarded(Guard(frozenset({"127.0.0.1"}), tally=tally))
+    with httpx2.Client(transport=guarded) as client:
+        fetcher = Fetcher(client, (), Net(), sleep=lambda _: None)
+        for path in ("/moved", "/busy", "/doc"):
+            _ = fetcher.json(f"{base}{path}")
+        with pytest.raises(StacError):
+            _ = fetcher.json(f"{base}/missing")
+    counts = json.loads(tally.json())["hosts"]["127.0.0.1"]
+    received = counts.pop("received_bytes")
+    assert counts == {
+        "connections": 1,
+        "requests": 6,
+        "1xx": 0,
+        "2xx": 3,
+        "3xx": 1,
+        "4xx": 1,
+        "5xx": 1,
+        "failed": 0,
+    }
+    assert received > len(b'{"ok": true}') * 3
+
+
+def test_a_request_without_reply_counts_as_failed() -> None:
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    tally = Tally()
+    guarded = Guarded(Guard(frozenset({"127.0.0.1"}), tally=tally))
+    with httpx2.Client(transport=guarded) as client, pytest.raises(httpx2.ConnectError):
+        _ = client.get(f"http://127.0.0.1:{port}/")
+    counts = json.loads(tally.json())["hosts"]["127.0.0.1"]
+    assert (counts["requests"], counts["failed"], counts["connections"]) == (1, 1, 0)
+
+
+def test_a_request_that_the_guard_refuses_counts_as_failed(local: int) -> None:
+    tally = Tally()
+    guarded = Guarded(Guard(frozenset(), tally=tally))
+    with httpx2.Client(transport=guarded) as client, pytest.raises(StacError):
+        _ = client.get(f"http://127.0.0.1:{local}/")
+    counts = json.loads(tally.json())["hosts"]["127.0.0.1"]
+    assert (counts["requests"], counts["failed"], counts["connections"]) == (1, 1, 0)
 
 
 def test_one_byte_size_reads_keep_the_connection(keepalive: Counted) -> None:

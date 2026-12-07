@@ -442,7 +442,7 @@ A name longer than 255 bytes becomes its first 200 bytes, `~`, and 16 hex digits
 | `EEXIST` | `mkdir` of an existing name, including any query name with constraints |
 | `ENOSPC` | `mkdir` of a query directory above `max_query_dirs` |
 | `EACCES` | the server refused the request (401, 403), a login is missing, a URL was refused by policy, or the server sent a login page instead of data; also `access(W_OK)` outside the writable surface |
-| `EIO` | the server failed or timed out after retries; a query in state `error`; a size that cannot be found; a page walk beyond `max_page_walk`; a VRT whose files differ from its band table; a zip member that fails its check; an internal error |
+| `EIO` | the server failed or timed out after retries (a rate-limited server that states its wait in `Retry-After` gets that wait plus 1 s, up to `max_retry_after_seconds`); a query in state `error`; a size that cannot be found; a page walk beyond `max_page_walk`; a VRT whose files differ from its band table; a zip member that fails its check; an internal error |
 
 An errno carries no reason: read `/.stac/errors.log`, whose lines are `time<TAB>path<TAB>reason`, oldest first, the last 100 errors.
 For a query, `status.json` holds the reason.

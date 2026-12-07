@@ -128,7 +128,7 @@ def test_retry_after_is_honored_and_long_waits_fail_at_once() -> None:
         sleeps=sleeps,
     )
     f.json(f"{A}/x")
-    assert sleeps == [3.0]
+    assert sleeps == [4.0]
     f, server = fetcher(reply(429, headers={"retry-after": "3600"}), sleeps=sleeps)
     assert "HTTP 429" in error(lambda: f.json(f"{A}/x")).message
     assert len(server.seen) == 1

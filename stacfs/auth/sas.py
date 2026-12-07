@@ -15,6 +15,7 @@ from stacfs.cache.bound import Bound
 from stacfs.cache.memo import Memo
 from stacfs.errors import StacError
 from stacfs.net.bare import bare
+from stacfs.net.sender import Sender
 
 SAS_API = "https://planetarycomputer.microsoft.com/api/sas/v1/token"
 _ACCOUNT = re.compile(r"[a-z0-9]{3,24}")
@@ -30,14 +31,14 @@ class Sas:
     (:class:`Renewal`); one token request per container is in flight at a
     time. The subscription key goes only to the token endpoint.
 
-    :ivar _client: HTTP client for token requests.
+    :ivar _sender: Sends token requests, with retries.
     :ivar _url: The token endpoint.
     :ivar _key: The optional subscription key.
     :ivar _tokens: ``(account, container)`` to ``(token, expiry time)``.
     :ivar _renewal: When tokens are replaced, and the background runs.
     """
 
-    _client: httpx2.Client
+    _sender: Sender
     _url: str
     _key: str | None
     _tokens: Memo[tuple[str, str], tuple[str, float]]
@@ -45,7 +46,7 @@ class Sas:
 
     def __init__(
         self,
-        client: httpx2.Client,
+        sender: Sender,
         *,
         url: str = SAS_API,
         key: str | None = None,
@@ -56,14 +57,14 @@ class Sas:
         """Create the signer.
 
         Args:
-            client: HTTP client for token requests.
+            sender: Sends token requests, with retries.
             url: The token endpoint.
             key: The optional subscription key.
             margin: Seconds before expiry when a token is replaced.
             clock: POSIX seconds.
             run: Starts a job in the background; ``None`` replaces in the request.
         """
-        self._client = client
+        self._sender = sender
         self._url = url.rstrip("/")
         self._key = key
         self._tokens = Memo(Bound(items=4096))
@@ -114,7 +115,12 @@ class Sas:
     def _fetch(self, account: str, container: str) -> tuple[str, float]:
         url = f"{self._url}/{quote(account)}/{quote(container)}"
         headers = {"Ocp-Apim-Subscription-Key": self._key} if self._key else {}
-        resp = self._client.get(url, headers=headers)
+        request = self._sender.client.build_request("GET", url, headers=headers)
+        resp = self._sender.send(request, url)
+        try:
+            resp.read()
+        finally:
+            resp.close()
         if resp.status_code != httpx2.codes.OK.value:
             code = EACCES if resp.status_code in {401, 403} else EIO
             raise StacError(code, f"SAS token {bare(url)}: HTTP {resp.status_code}")

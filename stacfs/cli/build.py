@@ -27,6 +27,7 @@ from stacfs.invalid import Invalid
 from stacfs.names.registry import Names
 from stacfs.net.fetcher import Fetcher
 from stacfs.net.guard import Guard
+from stacfs.net.sender import Sender
 from stacfs.net.transport import Guarded
 from stacfs.nodes.mount import Mount
 from stacfs.nodes.packed import Packed
@@ -75,7 +76,7 @@ def build(plan: Plan, work: Path, stack: ExitStack) -> Stacfs:
         credentials(
             config.credentials,
             plan.specs,
-            client,
+            Sender(client, config.net, time.sleep),
             cdse,
             margin=lifetimes.margin,
             run=renew,

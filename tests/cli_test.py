@@ -41,6 +41,7 @@ from stacfs.errors import StacError
 from stacfs.fs.stacfs import Stacfs
 from stacfs.invalid import Invalid
 from stacfs.net.fetcher import Fetcher
+from stacfs.net.sender import Sender
 from stacfs.nodes.packed import Packed
 from stacfs.nodes.source import Source
 from stacfs.products.tree import tree
@@ -201,11 +202,15 @@ def test_builtin_credentials_follow_the_enabled_providers() -> None:
     client = offline()
     cdse = Cdse(client, None)
     every = tuple(BUILTINS.values())
-    found = credentials((), every, client, cdse, margin=60)
+    found = credentials(
+        (), every, Sender(client, Net(), lambda _: None), cdse, margin=60
+    )
     assert [c.match for c in found] == [BLOBS, DOWNLOAD]
     assert isinstance(found[0].auth, Sas)
     assert found[1].auth is cdse
-    assert not credentials((), (BUILTINS["maap"],), client, cdse, margin=60)
+    assert not credentials(
+        (), (BUILTINS["maap"],), Sender(client, Net(), lambda _: None), cdse, margin=60
+    )
 
 
 def test_config_credentials_come_first_and_replace_builtins() -> None:
@@ -216,7 +221,11 @@ def test_config_credentials_come_first_and_replace_builtins() -> None:
         Entry(BLOBS, Pc(key=SECRET)),
     )
     found = credentials(
-        entries, tuple(BUILTINS.values()), client, Cdse(client, None), margin=60
+        entries,
+        tuple(BUILTINS.values()),
+        Sender(client, Net(), lambda _: None),
+        Cdse(client, None),
+        margin=60,
     )
     assert [(c.match, c.insecure) for c in found] == [
         ("https://own.example/", True),

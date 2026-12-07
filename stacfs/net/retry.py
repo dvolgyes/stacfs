@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 
 RETRY = frozenset({408, 429, 500, 502, 503, 504})
+MARGIN = 1.0
 
 
 def wait(
@@ -12,8 +13,9 @@ def wait(
     """Return the seconds to wait before retry ``attempt``, or ``None`` to fail now.
 
     ``Retry-After`` in seconds or as an HTTP date replaces the exponential
-    backoff; a value above ``limit`` fails at once instead of blocking a FUSE
-    call. A malformed value is ignored.
+    backoff, plus :data:`MARGIN`, so the retry comes after the server's
+    limit has reset; a value above ``limit`` fails at once instead of
+    blocking a FUSE call. A malformed value is ignored.
 
     Args:
         attempt: The retry number, from 1.
@@ -38,4 +40,4 @@ def wait(
         if when.tzinfo is None:
             when = when.replace(tzinfo=UTC)
         seconds = max((when - now).total_seconds(), 0.0)
-    return None if seconds > limit else seconds
+    return None if seconds > limit else seconds + MARGIN

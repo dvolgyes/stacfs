@@ -14,14 +14,20 @@ from stacfs.auth.header import Header
 from stacfs.auth.prefix import select
 from stacfs.auth.sas import Sas
 from stacfs.auth.sources import PASSWORD, USER, account
+from stacfs.config.net import Net
 from stacfs.errors import StacError
 from stacfs.invalid import Invalid
+from stacfs.net.sender import Sender
 
 Handler = Callable[[httpx2.Request], httpx2.Response]
 
 
 def client(handler: Handler) -> httpx2.Client:
     return httpx2.Client(transport=httpx2.MockTransport(handler))
+
+
+def sender(handler: Handler, sleeps: list[float] | None = None) -> Sender:
+    return Sender(client(handler), Net(), (sleeps if sleeps is not None else []).append)
 
 
 def cred(match: str, *, insecure: bool = False) -> Credential:
@@ -74,14 +80,14 @@ BLOB = "https://acct.blob.core.windows.net/cont/a/b.tif"
 
 def sas_server(
     calls: list[httpx2.Request], expiry: str = "2026-01-01T01:00:00Z"
-) -> httpx2.Client:
+) -> Sender:
     def handle(req: httpx2.Request) -> httpx2.Response:
         calls.append(req)
         return httpx2.Response(
             200, json={"token": f"se=x&sig=t{len(calls)}", "msft:expiry": expiry}
         )
 
-    return client(handle)
+    return sender(handle)
 
 
 T0 = 1767225600.0
@@ -180,13 +186,28 @@ def test_sas_leaves_other_urls_unsigned(url: str) -> None:
 )
 def test_sas_bad_token_response_is_an_error(reply: httpx2.Response) -> None:
     with pytest.raises(StacError) as err:
-        Sas(client(lambda _: reply)).sign(BLOB)
+        Sas(sender(lambda _: reply)).sign(BLOB)
     assert err.value.code == EIO
+
+
+def test_a_rate_limited_token_request_waits_one_second_past_retry_after() -> None:
+    replies = iter(
+        [
+            httpx2.Response(429, headers={"Retry-After": "5"}),
+            httpx2.Response(
+                200, json={"token": "se=x&sig=t", "msft:expiry": "2026-01-01T01:00:00Z"}
+            ),
+        ]
+    )
+    sleeps: list[float] = []
+    sas = Sas(sender(lambda _: next(replies), sleeps), clock=lambda: T0)
+    assert sas.sign(BLOB).url == f"{BLOB}?se=x&sig=t"
+    assert sleeps == [6.0]
 
 
 def test_sas_refused_token_is_eacces() -> None:
     with pytest.raises(StacError) as err:
-        Sas(client(lambda _: httpx2.Response(403))).sign(BLOB)
+        Sas(sender(lambda _: httpx2.Response(403))).sign(BLOB)
     assert err.value.code == EACCES
 
 

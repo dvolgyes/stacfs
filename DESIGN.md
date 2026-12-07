@@ -1222,6 +1222,7 @@ credentials:
   A wildcard is allowed only with `https`.
 - For each request URL `https://{account}.blob.core.windows.net/{container}/…`, stacfs gets a token from `GET {token_url}/{account}/{container}` (default `https://planetarycomputer.microsoft.com/api/sas/v1/token`).
   The response holds `token` (a SAS query string) and `msft:expiry`.
+  The token request has the same retries as other requests (§9.4); the token endpoint answers 429 when many mounts start in a short time.
 - `account` and `container` must be valid Azure names (account `[a-z0-9]{3,24}`, container 3–63 characters of `[a-z0-9-]`) before they are put into the token URL.
   A URL that fails this check is fetched unsigned.
 - Tokens are cached per `(account, container)` and replaced `token_refresh_margin_seconds` (default 300) before `msft:expiry`.
@@ -1362,7 +1363,8 @@ httpx2 meets the checks:
 Requirements on any transport, observed on real providers (§19.1):
 
 - **Retries:** connection errors and HTTP 408, 429, 500, 502, 503, 504 are retried up to `max_retries` with exponential backoff.
-  `Retry-After` (seconds or HTTP date) replaces the backoff; a value above `max_retry_after_seconds` (60) fails at once instead of blocking a FUSE call.
+  `Retry-After` (seconds or HTTP date) replaces the backoff, and stacfs waits 1 s longer than it states, so the retry comes after the server's limit has reset.
+  A value above `max_retry_after_seconds` (60) fails at once instead of blocking a FUSE call; a value of exactly 60 waits 61 s.
   Other statuses fail at once, with the status in the error (Copernicus Data Space answers 429 under load).
 - **Limits:** `timeout_seconds` (30) for each connect, read, and write; `max_redirects` (5) per request; `max_connections_per_host` (16), lower for named hosts such as the Copernicus Data Space download host (4).
   When a host has no free slot, waiting normal requests get the next free slot before waiting background prefetches (§8.4).
@@ -1746,7 +1748,7 @@ These parts are superseded:
 | Projection | Fixture objects → expected entries; reserved-name collisions; redaction | parallel |
 | Assets | Mock range server: byte-exact reads, 200-instead-of-206 → spool, size order, single-flight | parallel |
 | Response validation (regression, D22) | Fake servers for each row of §19.1: 206 with wrong offset, missing `Content-Range`, short or truncated body; 200 above the size limit, declared and undeclared; 416 without `Content-Range` → one request without Range, then spool; 416 with `bytes */{size}` → error; cross-origin redirect to an HTML login page; same-origin HTML accepted as data; 202 bot challenge; zero-length and negative ranges | parallel |
-| Retries (regression) | 429 with `Retry-After` in seconds, as a past date, and above the limit; exponential backoff; last status reported after the final attempt; no retry for 400, 401, 403, 404, 409, 501; connection errors retried | parallel |
+| Retries (regression) | 429 with `Retry-After` in seconds, as a past date, and above the limit, waits 1 s past the stated time; 429 on the SAS token request retried; exponential backoff; last status reported after the final attempt; no retry for 400, 401, 403, 404, 409, 501; connection errors retried | parallel |
 | Anonymous S3 (regression) | Fake S3: region probed once per bucket; regional virtual-host URL; path style for dotted buckets; key encoded exactly once; configured credentials sign with their own region; invalid bucket names, ports, user info, empty keys, and malformed region headers refused before any request | parallel |
 | Provider API quirks (regression) | Collections paged by `next`, foreign `next` and cycles stop; landing 404 retried with slash; items 501 → empty; HTML or non-object JSON → named error | parallel |
 | VRT | Generated VRT opens in GDAL; pixel equality against direct reads of a local fixture COG | parallel |

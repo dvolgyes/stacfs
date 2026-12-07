@@ -878,30 +878,53 @@ Block size and cache size are calibrated by measurement (§19).
 Kernel readahead cannot grow beyond the kernel's own limit (`max_readahead`, 128 KiB here; the INIT reply can only lower it), and the kernel sends reads of at most 256 KiB.
 Over a link with a long round trip, a copy is then bound by latency, not by bandwidth.
 stacfs therefore fetches ahead in the background for sequential reads of each open file handle (`stacfs/data/prefetch.py`).
-A read itself fetches only its own missing blocks, so scattered reads, such as COG header and tile reads, fetch no extra bytes.
+A read itself fetches only the missing blocks of its own bytes, or of the TIFF tiles that hold them:
+
+- When block 0 of an object is cached, stacfs reads the tile tables (`TileOffsets`, `TileByteCounts`) of its TIFF or BigTIFF image directories from that block (`stacfs/data/tiles.py`).
+  It follows at most 64 image directories, and it stops at the first directory or table that is not inside block 0.
+  A COG keeps all of them at its start, so the map holds the tiles of the full image and of every overview.
+  Bytes that are no tiled TIFF give an empty map; the map of a URL is kept for `item_ttl_seconds`, like its size.
+
+- A read whose first and last byte lie in tiles fetches the missing blocks from the start of the first tile to the end of the last, in one request, when that span is at most 8 MiB.
+  GDAL reads a tile in several parts, and a later part then sends no request.
+  Any other read fetches only the blocks of its own bytes.
+
+- Reads of whole tiles count tiles, not blocks, in a streak of their own: they never start the next-block prefetch, and they start a window only after 8 tiles that are consecutive in file order.
+  The tiles of one window of a COG lie close together in the file, so the block streak would start a window that the reader never uses.
 
 - A read continues the streak of its handle when it starts in the block where the last counted read ended, or in the next block; the streak counts the consecutive blocks that its reads cover.
   A streak of at least 2 reads that covers 3 blocks turns prefetch on.
   One read never turns it on, so data at a block border, or one large read, starts nothing.
   The kernel sends the reads of `cat` and `cp` as 1 MiB reads (measured 2026-12-06); their second read already covers 8 blocks.
+
 - Each step comes at most 10 s after the one before; a slower step starts a new streak.
   A reader slower than about 25 KB/s (one block in 10 s) therefore gets no prefetch.
+
 - A read inside the block where the last counted read ended neither counts nor resets; a read that starts in any other block starts a new streak.
+
 - When prefetch is on, a read whose last byte is in the second half of its block starts a background job for the next block, if that block is inside the object and neither cached nor being fetched.
+
 - From a streak that covers 8 blocks (2 MiB) on, one background request fetches a window of up to 32 blocks (8 MiB) after the last block prefetched for the handle.
   The next window starts when fewer than 16 prefetched blocks lie ahead of the read, so the reader never waits for a window that it could have started earlier.
   Blocks that are cached or being fetched are left out; a window spans from its first to its last missing block.
+
 - Each block of a window goes into the block cache as soon as it is complete, so a read waits for its block, not for the whole window.
+
 - stacfs counts the open file handles of each object.
   When the last one closes, a running window stops at its next block border, unless at most 1 MiB of it is left; the rest of the reply is then not read, and the connection closes (§9.4).
   A window whose object has no open handle when its job starts is not sent, unless it is at most 1 MiB.
+
 - Only objects with the `range` strategy get prefetch.
+
 - The job claims its block (§13) only when a worker starts it.
   A queued job whose block a read has fetched does nothing, and a read never waits for a queued job.
   A failed job leaves the block missing, so the next read fetches it.
+
 - Prefetched blocks that no read has used yet take at most a quarter of the block cache; while this budget is full, no new prefetch starts, and a window is cut to the room that is left.
   A block leaves the budget at its first read, or when the cache evicts it.
+
 - Four `stacfs-ahead` workers run the jobs; unmount drops the waiting jobs.
+
 - A prefetch waits for a host slot (§9.4) while a normal request waits for one, so it never delays a read that a caller waits for.
 
 Measured on 2026-12-06 on Planetary Computer (`sentinel-2-l2a` `B04.tif`, 179.6 MB, from Europe), median of 5 runs with an empty cache, against the version before 256 KiB blocks and background prefetch:
@@ -916,6 +939,20 @@ Measured on 2026-12-06 on Planetary Computer (`sentinel-2-l2a` `B04.tif`, 179.6 
 The link gives about 36 MB/s to one `curl`, and 2, 4, or 8 parallel ranged `curl` processes get no more, so parallel windows cannot make a large read faster.
 During `cat`, the windows move data at the link rate; the difference to `curl` is the start, where the first reads wait for their own requests before a streak starts the windows.
 The daemon used 1.25 s of CPU time for the 5 s `cat`.
+
+Tile fetch, measured on 2026-12-07 with the same file and method (median of 5 runs; data requests, data MB):
+
+| Read | Blocks only | Whole tiles, tile streak |
+| -- | -- | -- |
+| `cat` of the whole file | 5.23 s, 25 requests | 5.48 s, 31 requests |
+| rasterio, whole band | 6.44 s, 25 requests | 6.35 s, 21 requests |
+| rasterio, one 512×512 window | 1.31 s, 10.7 MB | 1.31 s, 5.0 MB |
+| rasterio, overview 1/16 | 0.84 s, 1.0 MB | 0.91 s, 1.0 MB |
+| 512 reads of 4 KiB in 1 MiB | 0.42 s, 1.6 MB | 0.45 s, 1.6 MB |
+
+Whole tiles halve the bytes of a window read, at the same time.
+`cat` starts its windows after 8 tiles (about 12 MB of this file) instead of 8 blocks, and is about 5% slower.
+Two other rules were measured and rejected: whole tiles with the block streak (11.0 MB for the window read), and whole tiles that never start a window (11.45 s and 305 requests for the whole band).
 
 ### 8.5 VRT files (D2, option 2)
 

@@ -194,7 +194,9 @@ The `access` file of an asset tells the strategy, once the first read or size re
   Background fetches never delay a read that waits, and unread prefetched blocks use at most a quarter of the block cache.
 - Closing the last open handle of a file stops its background fetch at the next 256 KiB block, unless at most 1 MiB is left.
   Close a file that you stop reading, so that its background fetch stops too.
-- Scattered reads, such as the header and tile reads of a COG, fetch only their own blocks.
+- Scattered reads fetch only their own blocks.
+  A read inside a tile of a tiled TIFF, such as a COG, fetches the whole tile (up to 8 MiB) in one request, so the rest of the tile is then cached.
+  Reads of tiles start a background fetch only after 8 consecutive tiles.
 
 **What to use.**
 

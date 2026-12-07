@@ -4,6 +4,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from stacfs.data.blocks import BLOCK, Blocks
+from stacfs.data.prefetch import Prefetch
 from stacfs.data.reader import Reader
 from stacfs.data.spool import Spool
 from stacfs.net.measure import Measure
@@ -392,3 +393,30 @@ def test_a_read_that_starts_in_the_last_block_read_continues(tmp_path: Path) -> 
     assert not store.ahead
     tail(r, 4)
     assert store.ahead == [Window(5 * BLOCK, 6 * BLOCK)]
+
+
+def tiled(store: Store, tiles: range) -> None:
+    """Read the tail of blocks 0, 1, 2, ..., each as the next tile of ``tiles``."""
+    ahead = Prefetch(Blocks.sized(1 << 30), store, lambda job: job())
+    ahead.opened(1, URL)
+    for block, tile in enumerate(tiles):
+        window = Window(block * BLOCK + TAIL, (block + 1) * BLOCK)
+        ahead.follow(URL, 1, window, len(DATA), tiles=range(tile, tile + 1))
+
+
+def test_tile_reads_fetch_nothing_ahead_before_eight_tiles() -> None:
+    store = Store()
+    tiled(store, range(7))
+    assert not store.ahead
+
+
+def test_eight_consecutive_tiles_start_a_window() -> None:
+    store = Store()
+    tiled(store, range(8))
+    assert store.ahead == [Window(8 * BLOCK, 40 * BLOCK)]
+
+
+def test_tiles_that_are_not_consecutive_start_nothing_in_consecutive_blocks() -> None:
+    store = Store()
+    tiled(store, range(0, 16, 2))
+    assert not store.ahead

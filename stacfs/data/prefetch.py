@@ -33,10 +33,16 @@ class Prefetch:
     and prefetched blocks that no read has used yet take at most a quarter
     of the block cache.
 
+    Reads of whole TIFF tiles count tiles instead of blocks, in a streak of
+    their own: they never fetch the next block, and a window starts only
+    after :data:`LONG` consecutive tiles. So a window of a COG, whose tiles
+    lie close together, fetches no bytes beyond its tiles.
+
     :ivar _blocks: The block cache.
     :ivar _remote: Sends the requests.
     :ivar _run: Starts a job in the background; ``None`` turns prefetch off.
     :ivar _streaks: File handle to its streak.
+    :ivar _tiled: File handle to its streak of tile reads, in tiles.
     :ivar _ledger: The prefetch budget and the open files.
     :ivar _clock: Monotonic seconds.
     """
@@ -45,6 +51,7 @@ class Prefetch:
     _remote: Remote
     _run: Callable[[Job], None] | None
     _streaks: Memo[int, Streak]
+    _tiled: Memo[int, Streak]
     _ledger: Ledger
     _clock: Callable[[], float]
 
@@ -68,6 +75,7 @@ class Prefetch:
         self._remote = remote
         self._run = run
         self._streaks = Memo(Bound(items=4096))
+        self._tiled = Memo(Bound(items=4096))
         self._ledger = Ledger()
         self._clock = clock
 
@@ -78,9 +86,18 @@ class Prefetch:
     def release(self, handle: int) -> None:
         """Forget a closed file handle; a window stops when no handle reads its URL."""
         self._streaks.drop(handle)
+        self._tiled.drop(handle)
         self._ledger.closed(handle)
 
-    def follow(self, url: str, handle: int | None, window: Window, total: int) -> None:
+    def follow(
+        self,
+        url: str,
+        handle: int | None,
+        window: Window,
+        total: int,
+        *,
+        tiles: range | None = None,
+    ) -> None:
         """Count a read of ``window`` from the cache and start a prefetch when it is due.
 
         Args:
@@ -88,33 +105,41 @@ class Prefetch:
             handle: The open file that reads; ``None`` starts no prefetch.
             window: The bytes read; ``window.stop`` is at most ``total``.
             total: The object size.
+            tiles: The TIFF tiles, in file order, that hold the read.
         """
-        first, tip = window.start // BLOCK, window.stop - 1
-        self._ledger.seen(url, range(first, tip // BLOCK + 1))
+        tip = window.stop - 1
+        blocks = range(window.start // BLOCK, tip // BLOCK + 1)
+        self._ledger.seen(url, blocks)
         if self._run is None or handle is None:
             return
-        found = self._streaks.find(handle)
-        now = self._clock()
-        streak = (
-            found[0].step(first, tip // BLOCK, now)
-            if found
-            else Streak.start(first, tip // BLOCK, now)
+        streaks = self._streaks if tiles is None else self._tiled
+        streak = self._step(streaks, handle, blocks if tiles is None else tiles)
+        wanted = (
+            _wanted(streak, tip, -(-total // BLOCK))
+            if tiles is None or streak.count >= LONG
+            else range(0)
         )
         holds = self._blocks.memo.holds
         keys = self._ledger.reserve(
-            [
-                (url, i)
-                for i in _wanted(streak, tip, -(-total // BLOCK))
-                if not holds((url, i))
-            ],
+            [(url, i) for i in wanted if not holds((url, i))],
             self._blocks.size // BLOCK // 4,
             holds,
         )
         if keys:
             streak = replace(streak, edge=keys[-1][1] + 1)
-        self._streaks.put(handle, streak)
+        streaks.put(handle, streak)
         if keys:
             self._run(lambda: self._fetch(url, keys, total))
+
+    def _step(self, streaks: Memo[int, Streak], handle: int, span: range) -> Streak:
+        found = streaks.find(handle)
+        now = self._clock()
+        last = span.stop - 1
+        return (
+            found[0].step(span.start, last, now)
+            if found
+            else Streak.start(span.start, last, now)
+        )
 
     def _fetch(self, url: str, keys: list[Key], total: int) -> None:
         holds = self._blocks.memo.holds

@@ -13,6 +13,7 @@ from stacfs.data.prefetch import Prefetch
 from stacfs.data.remote import Remote
 from stacfs.data.sizes import Sizes
 from stacfs.data.spool import Spool
+from stacfs.data.tiles import Tiles
 from stacfs.net.window import Window
 
 type Access = Literal["range", "spool"]
@@ -31,6 +32,7 @@ class Reader:
     :ivar _sizes: The object sizes.
     :ivar _access: URL to its strategy.
     :ivar _ahead: Fetches ahead in the background for sequential reads.
+    :ivar _tiles: URL to the tiles of its TIFF head, once its first block is cached.
     """
 
     _remote: Remote
@@ -39,6 +41,7 @@ class Reader:
     _sizes: Sizes
     _access: Memo[str, Access]
     _ahead: Prefetch
+    _tiles: Memo[str, Tiles]
 
     def __init__(
         self,
@@ -80,6 +83,7 @@ class Reader:
             clock=clock,
         )
         self._ahead = Prefetch(blocks, remote, run, clock=clock)
+        self._tiles = Memo(Bound(ttl=ttl, items=1024), clock=clock)
 
     def size(
         self,
@@ -178,13 +182,32 @@ class Reader:
         found = self._access.find(url)
         known = found[0] if found else None
         if known != "spool":
+            tiled = self._tiled(url).around(window, total)
+            cover = window if tiled is None else tiled[0]
             data = cached(
-                self._blocks, url, window, total, lambda w: self._remote.read(url, w)
+                self._blocks, url, cover, total, lambda w: self._remote.read(url, w)
             )
             if data is not None and known is None:
                 self._access.put(url, "range")
             if data is not None:
-                self._ahead.follow(url, handle, window, total)
-                return data[: stop - offset]
+                self._ahead.follow(
+                    url,
+                    handle,
+                    window,
+                    total,
+                    tiles=None if tiled is None else tiled[1],
+                )
+                return data[offset - cover.start : stop - cover.start]
             self._access.put(url, "spool")
         return self._spool.read(url, window, self._remote.download)
+
+    def _tiled(self, url: str) -> Tiles:
+        found = self._tiles.find(url)
+        if found:
+            return found[0]
+        head = self._blocks.memo.find((url, 0))
+        if head is None:
+            return Tiles()
+        tiles = Tiles.parse(head[0])
+        self._tiles.put(url, tiles)
+        return tiles

@@ -13,10 +13,12 @@ from stacfs.fs.stacfs import Stacfs
 from tests.fakes import make
 
 PROVIDERS = ("mpc", "cdse")
+WORD = "hunter2"
 
 
-def lines(log: ErrorLog, name: str) -> list[dict[str, object]]:
-    return [json.loads(line) for line in log.status(name).splitlines()]
+def lines(log: ErrorLog, name: str | None = None) -> list[dict[str, object]]:
+    found = log.lines() if name is None else log.status(name)
+    return [json.loads(line) for line in found.splitlines()]
 
 
 def test_an_error_goes_to_the_status_of_its_provider() -> None:
@@ -30,7 +32,7 @@ def test_an_error_goes_to_the_status_of_its_provider() -> None:
     ]
     assert str(found[0]["time"]).endswith("Z")
     assert [f["path"] for f in lines(log, "cdse")] == ["/?q=limit=2/cdse/c"]
-    assert log.text().count("\n") == 3
+    assert [f["provider"] for f in lines(log)] == ["mpc", "cdse", None]
 
 
 def test_a_status_keeps_its_last_lines() -> None:
@@ -70,3 +72,26 @@ def test_each_provider_lists_its_status_file(tmp_path: Path) -> None:
     found = json.loads(ops.read("/cdse/status.jsonl", 1 << 16, 0, fh))
     ops.release("/cdse/status.jsonl", fh)
     assert (found["path"], found["errno"]) == ("/cdse/?q=limit=0", "ENOENT")
+
+
+@pytest.mark.parametrize(
+    "secret",
+    [
+        f"https://user:{WORD}@data.example/a.tif",
+        f"https://data.example/a.tif?se=2026&sig={WORD}",
+        f"s3://bucket/a.tif?X-Amz-Signature={WORD}",
+    ],
+)
+def test_no_log_holds_a_credential_of_a_url(secret: str) -> None:
+    log = ErrorLog(providers=PROVIDERS)
+    log.add(f"/mpc/{secret}", f"GET {secret}: HTTP 500", code=EIO)
+    assert WORD.encode() not in log.lines()
+    assert WORD.encode() not in log.status("mpc")
+    assert "data.example" in str(lines(log)) or "bucket" in str(lines(log))
+
+
+def test_the_mount_log_keeps_its_last_lines() -> None:
+    log = ErrorLog(size=2)
+    for n in range(3):
+        log.add(f"/x/{n}", "m")
+    assert [f["path"] for f in lines(log)] == ["/x/1", "/x/2"]

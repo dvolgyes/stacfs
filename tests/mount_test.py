@@ -225,13 +225,13 @@ def test_lookups_in_one_directory_run_in_parallel(tmp_path: Path) -> None:
     assert spent < 3 * PAUSE
 
 
-def test_a_status_file_is_read_fresh(tmp_path: Path) -> None:
+@pytest.mark.parametrize("log", ["cdse/status.jsonl", ".stac/log.jsonl"])
+def test_an_error_log_is_read_fresh(tmp_path: Path, log: str) -> None:
     """The kernel keeps attributes for 10 s; the read must not stop at the old size."""
     with mounted(tmp_path) as mnt:
-        status = mnt / "cdse" / "status.jsonl"
-        assert status.read_bytes() == b""
+        assert (mnt / log).read_bytes() == b""
         assert not (mnt / "cdse" / "?q=limit=0").exists()
-        found = status.read_bytes()
+        found = (mnt / log).read_bytes()
     assert {json.loads(line)["path"] for line in found.splitlines()} == {
         "/cdse/?q=limit=0"
     }

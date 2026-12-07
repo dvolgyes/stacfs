@@ -16,7 +16,7 @@ from stacfs.net.measure import Measure
 from stacfs.net.window import Window
 from stacfs.nodes.mount import Mount
 from stacfs.vrt.fill import Fill
-from tests.fakes import Remote, ls, make, using
+from tests.fakes import Remote, logged, ls, make, using
 from tests.fs_test import build, errno
 from tests.vrt_mount_test import BASE, Geo
 from tests.vrt_test import band
@@ -104,7 +104,7 @@ def test_matching_files_open(tmp_path: Path) -> None:
     fh = ops.open(f"{BASE}/vrt/true_color.vrt", os.O_RDONLY)
     assert ops.read(None, 1 << 16, 0, fh).startswith(b"<VRTDataset")
     assert sorted(remote.reads) == sorted(remote.files)
-    assert not mount.log.text()
+    assert not logged(mount.log)
 
 
 def test_a_file_unlike_the_table_fails_at_open_and_says_why(tmp_path: Path) -> None:
@@ -112,7 +112,7 @@ def test_a_file_unlike_the_table_fails_at_open_and_says_why(tmp_path: Path) -> N
     mount = mounted(tmp_path, Files(files), rgb())
     ops = build(mount)
     assert errno(lambda: ops.open(f"{BASE}/vrt/true_color.vrt", os.O_RDONLY)) == EIO
-    assert "true_color.vrt\tB03: the file holds Byte, not UInt16" in mount.log.text()
+    assert "true_color.vrt\tB03: the file holds Byte, not UInt16" in logged(mount.log)
     assert errno(lambda: ops.open(f"{BASE}/vrt/B03.vrt", os.O_RDONLY)) == EIO
     ops.open(f"{BASE}/vrt/B04+B02.vrt", os.O_RDONLY)
 
@@ -122,7 +122,7 @@ def test_a_file_that_is_not_a_tiff_fails_at_open(tmp_path: Path) -> None:
     mount = mounted(tmp_path, Files(files), rgb())
     ops = build(mount)
     assert errno(lambda: ops.open(f"{BASE}/vrt/B02.vrt", os.O_RDONLY)) == EIO
-    assert "B02.vrt\tB02: not a TIFF file" in mount.log.text()
+    assert "B02.vrt\tB02: not a TIFF file" in logged(mount.log)
 
 
 def test_catalog_types_are_not_checked(tmp_path: Path) -> None:

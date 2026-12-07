@@ -11,7 +11,7 @@ from stacfs.errors import StacError
 from stacfs.nodes.blob import Blob
 from stacfs.nodes.folder import Folder
 from stacfs.nodes.mount import Mount
-from tests.fakes import Backend, cat, ls, make, node, using
+from tests.fakes import Backend, cat, logged, ls, make, node, using
 from tests.vrt_test import band
 
 BASE = "/cdse/a%2Fb/geo"
@@ -76,7 +76,7 @@ def test_unknown_names_do_not_exist_and_log_nothing(tmp_path: Path, name: str) -
     with pytest.raises(StacError) as err:
         node(mount, f"{BASE}/vrt/{name}")
     assert err.value.code == ENOENT
-    assert not mount.log.text()
+    assert not logged(mount.log)
 
 
 def test_an_unbuildable_vrt_does_not_exist_and_says_why(tmp_path: Path) -> None:
@@ -87,8 +87,8 @@ def test_an_unbuildable_vrt_does_not_exist_and_says_why(tmp_path: Path) -> None:
         with pytest.raises(StacError) as err:
             node(mount, f"{BASE}/vrt/{name}")
         assert err.value.code == ENOENT
-        assert (
-            f"/a%2Fb/geo/vrt/{name}\tthe assets have different CRS" in mount.log.text()
+        assert f"/a%2Fb/geo/vrt/{name}\tthe assets have different CRS" in logged(
+            mount.log
         )
 
 

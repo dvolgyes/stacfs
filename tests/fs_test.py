@@ -22,7 +22,7 @@ from stacfs.net.sink import Sink
 from stacfs.net.window import Window
 from stacfs.nodes.mount import Mount
 from stacfs.query.model import Query
-from tests.fakes import DATA, Backend, Refusing, Remote, make, using
+from tests.fakes import DATA, Backend, Refusing, Remote, logged, make, using
 
 ITEM = "/cdse/a%2Fb/S2A_1"
 TIF = f"{ITEM}/B04.tif"
@@ -283,10 +283,10 @@ def test_unexpected_failure_is_logged_eio(tmp_path: Path) -> None:
     mount = using(make(tmp_path), Broken())
     ops = build(mount)
     assert errno(lambda: ops.readdir("/cdse/a%2Fb", 0)) == EIO
-    log = mount.log.text()
+    log = logged(mount.log)
     assert "/cdse/a%2Fb\tinternal error: ZeroDivisionError" in log
     assert errno(lambda: ops.getattr("/cdse/a%2Fb/nope", None)) == ENOENT
-    assert log == mount.log.text()
+    assert log == logged(mount.log)
 
 
 def test_statfs_and_destroy(tmp_path: Path) -> None:
@@ -301,4 +301,4 @@ def test_statfs_and_destroy(tmp_path: Path) -> None:
 def test_domain_failure_is_logged_with_its_reason(tmp_path: Path) -> None:
     mount = using(make(tmp_path), Refusing())
     assert errno(lambda: build(mount).readdir("/cdse/a%2Fb", 0)) == EIO
-    assert "/cdse/a%2Fb\tno search here" in mount.log.text()
+    assert "/cdse/a%2Fb\tno search here" in logged(mount.log)

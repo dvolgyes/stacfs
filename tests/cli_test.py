@@ -318,7 +318,7 @@ def test_meta_files() -> None:
         ("llms.txt",),
         (".stac", "config.json"),
         (".stac", "providers.json"),
-        (".stac", "errors.log"),
+        (".stac", "log.jsonl"),
         (".stac", "stats.json"),
     ]
     settings = files[".stac", "config.json"]()
@@ -326,9 +326,9 @@ def test_meta_files() -> None:
     assert SECRET.encode() not in settings
     assert json.loads(files[".stac", "providers.json"]()) == []
     assert files["llms.txt",]().startswith(b"# stacfs\n")
-    assert files[".stac", "errors.log"]() == b""
+    assert files[".stac", "log.jsonl"]() == b""
     log.add("/x", "boom")
-    assert files[".stac", "errors.log"]().endswith(b"\t/x\tboom\n")
+    assert json.loads(files[".stac", "log.jsonl"]())["message"] == "boom"
     tally.host("h.example", "requests")
     assert (
         json.loads(files[".stac", "stats.json"]())["hosts"]["h.example"]["requests"]

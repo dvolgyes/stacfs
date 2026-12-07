@@ -56,7 +56,7 @@ Always quote query paths: an unquoted `?` or `&` changes the meaning of the comm
 ```
 /llms.txt                         how the mount works, then the providers, limits, and rules of this mount
 /.stac/providers.json             providers and their status
-/.stac/errors.log                 the last 100 errors
+/.stac/log.jsonl                 every error, the last 1,000,000, as JSON lines
 /{provider}/catalog.json
 /{provider}/status.jsonl                     the last 500 errors of the provider, as JSON lines
 /{provider}/{coll}/collection.json

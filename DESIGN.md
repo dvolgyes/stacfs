@@ -27,7 +27,7 @@ Decision states used in this document:
 | D9 | Query-parameter values in every served `href` are redacted. | ADOPTED (follows D2) | §8.6 |
 | D10 | STAC objects are projected into directories by one generic rule instead of hand-picked file lists. | DECIDED | §7 |
 | D11 | Every result set exposes `status.json`. | ADOPTED (required by D1: `release` cannot report errors) | §5.2 |
-| D12 | A mount-wide error log at `/.stac/errors.log`. | DECIDED | §12 |
+| D12 | A mount-wide error log at `/.stac/log.jsonl` (replaced `/.stac/errors.log` on 2026-12-07), and one per provider at `/{p}/status.jsonl`. | DECIDED | §12 |
 | D13 | Kernel caching through `auto_cache` and explicit timeouts; stable inodes with `use_ino=True`. | ADOPTED (fixes caching claims that did not hold) | §11 |
 | D14 | fsspec is the transport, with minimal wrapping; obstore, then httpx2, only where fsspec is a bad match. | DECIDED | §9.4 |
 | D15 | Unexpected exceptions map to `EIO`, not mfusepy's default `EINVAL`. | ADOPTED | §12 |
@@ -149,7 +149,7 @@ Dependency rules:
 ├── .stac/
 │   ├── config.json            resolved config, secrets redacted (§9.5)
 │   ├── providers.json         providers, their source and kind, connection status
-│   ├── errors.log             last N errors (D12)
+│   ├── log.jsonl              every error, the last 1,000,000, as JSON lines (D12)
 │   └── stats.json             live counts: requests per host, bytes, connections, block cache use (§12)
 ├── ?q=EXPR/                   query directory over all providers (§6)
 └── {provider}/                built-in or mapped provider (§3.1)
@@ -1561,16 +1561,18 @@ Without it, mfusepy returns `EINVAL` for any uncaught exception (`mfusepy._wrapp
 
 An errno carries no reason.
 Result sets report reasons in `status.json` (D11).
-`/.stac/errors.log` (D12) keeps the last 100 errors with time, path, URL (redacted), HTTP status, and message.
-
-**Provider status.** `/{p}/status.jsonl` keeps the last 500 errors of the provider `p` in memory, oldest first.
-Each line is a JSON object with `time` (UTC), `path`, `errno` (its symbolic name, or `null` for a note that failed no operation), and `message`.
+**Error logs (D12).** One `ErrorLog` per mount keeps each error as one JSON line, in memory, oldest first.
+Each line has `time` (UTC), `provider` (or `null`), `path`, `errno` (its symbolic name, or `null` for a note that failed no operation), and `message`.
+`/.stac/log.jsonl` shows every error, the last 1,000,000 lines.
+`/{p}/status.jsonl` shows the errors of the provider `p`, the last 500 lines.
 An error belongs to `p` when its path is below `/{p}/`, also after root query segments (`/?q=…/{p}/…`), or when the provider itself reports it (`/{p}`).
-The same error also goes to `/.stac/errors.log`.
-The file is always listed, and is empty while the provider has no errors.
+The two logs share each line object, so a provider error costs its memory once.
+Before a line is kept, each URL in its path and message loses its user info and query values (`redact`, §8.6), so no log holds a credential, even when a caller passes a whole URL.
+`status.jsonl` is always listed, and is empty while the provider has no errors.
 A collection named `status.jsonl` is hidden, as one named `catalog.json` is.
-The file grows while the kernel keeps its old size for 10 s (§11), so `open` sets `direct_io` for it, and its reads skip the page cache.
-Each open reads one snapshot of the lines.
+The logs grow while the kernel keeps their old size for 10 s (§11), so `open` sets `direct_io` for them, and their reads skip the page cache.
+Each `getattr` and `open` builds one snapshot of the lines.
+A full mount log is costly, measured with 262-byte lines: about 375 MiB kept, and each `getattr` or `open` builds a 250 MiB snapshot in 0.3 s.
 A provider root that stops resolving or answering after mount fails the operation that needs it with its errno (`EIO`, `EACCES`), and the reason goes to this file (§3.1).
 
 **Live counts.** `/.stac/stats.json` shows what the mount sent and read since it started, so an agent can see the cost of its own reads.

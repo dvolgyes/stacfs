@@ -1,5 +1,6 @@
 """Shared fakes: a two-provider mount over in-memory backends and helpers to walk it."""
 
+import json
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -27,7 +28,7 @@ from stacfs.nodes.packed import Packed
 from stacfs.nodes.resolve import resolve
 from stacfs.nodes.source import Source
 from stacfs.paths.parse import parse
-from stacfs.paths.reserved import LLMS, META
+from stacfs.paths.reserved import LLMS, LOG, META
 from stacfs.products.tree import Lister
 from stacfs.providers.spec import Spec
 from stacfs.query.model import Query
@@ -169,9 +170,10 @@ def make(
         ),
         "nbs": Source(Spec("nbs", "https://y/", titles=True), Backend()),
     }
+    log = ErrorLog(providers=sources)
     meta: dict[tuple[str, ...], Callable[[], bytes]] = {
         (LLMS,): lambda: b"# guide\n",
-        (META, "errors.log"): bytes,
+        (META, LOG): log.lines,
         (META, "stats.json"): tally.json,
     }
     results = Results(Search(), ttl=60.0)
@@ -181,7 +183,7 @@ def make(
         Names(),
         readers,
         meta,
-        ErrorLog(providers=sources),
+        log,
         results,
         Queries(most=3),
     )
@@ -220,3 +222,9 @@ def cat(mount: Mount, path: str) -> bytes:
     found = node(mount, path)
     assert isinstance(found, Blob), found
     return found.data
+
+
+def logged(log: ErrorLog) -> str:
+    """Return the lines of ``log`` as ``path<TAB>message`` lines, oldest first."""
+    found = (json.loads(line) for line in log.lines().splitlines())
+    return "".join(f"{f['path']}\t{f['message']}\n" for f in found)

@@ -21,9 +21,9 @@ def mount(tmp_path: Path) -> Mount:
 
 def test_root_and_meta(mount: Mount) -> None:
     assert ls(mount, "/") == [".stac", "llms.txt", "cdse", "nbs"]
-    assert ls(mount, "/.stac") == ["errors.log", "stats.json"]
+    assert ls(mount, "/.stac") == ["log.jsonl", "stats.json"]
     assert cat(mount, "/llms.txt") == b"# guide\n"
-    assert cat(mount, "/.stac/errors.log") == b""
+    assert cat(mount, "/.stac/log.jsonl") == b""
 
 
 def test_stats_count_the_blocks_that_reads_fetch(mount: Mount) -> None:

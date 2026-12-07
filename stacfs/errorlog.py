@@ -1,40 +1,51 @@
-"""Recent errors, for ``/.stac/errors.log`` and ``/{p}/status.jsonl`` (§12, D12)."""
+"""Recent errors, for ``/.stac/log.jsonl`` and ``/{p}/status.jsonl`` (§12, D12)."""
 
 import errno
 import json
+import re
 import threading
 import time
 from collections import deque
 from collections.abc import Iterable
 
 from stacfs.clean import clean
+from stacfs.net.redact import redact
 from stacfs.paths.owner import owner
+
+URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s\"'<>]+")
 
 
 class ErrorLog:
     """A bounded, thread-safe log of recent errors, for the mount and each provider.
 
-    :ivar _lines: Entries ``(unix time, path, message)``, oldest first.
-    :ivar _providers: Entries ``(unix time, path, message, errno)`` of each
-        provider, oldest first.
+    Each error is one JSON line, kept once and shared by the mount log and
+    the log of its provider. URLs in the path and message lose their user
+    info and query values, so no credential reaches a log.
+
+    :ivar _lines: The lines of the mount, oldest first.
+    :ivar _providers: The lines of each provider, oldest first.
     :ivar _names: The provider names.
-    :ivar _lock: Guards the entries.
+    :ivar _lock: Guards the lines.
     """
 
-    _lines: deque[tuple[float, str, str]]
-    _providers: dict[str, deque[tuple[float, str, str, int | None]]]
+    _lines: deque[bytes]
+    _providers: dict[str, deque[bytes]]
     _names: frozenset[str]
     _lock: threading.Lock
 
     def __init__(
-        self, *, size: int = 100, providers: Iterable[str] = (), kept: int = 500
+        self,
+        *,
+        size: int = 1_000_000,
+        providers: Iterable[str] = (),
+        kept: int = 500,
     ) -> None:
         """Create an empty log.
 
         Args:
-            size: Number of entries of the mount kept; the oldest goes first.
+            size: Number of lines of the mount kept; the oldest goes first.
             providers: The provider names; a path below one also goes to its log.
-            kept: Number of entries of each provider kept.
+            kept: Number of lines of each provider kept.
         """
         self._lines = deque(maxlen=size)
         self._names = frozenset(providers)
@@ -46,48 +57,45 @@ class ErrorLog:
 
         Args:
             path: Mount path or subject of the error.
-            message: The reason; must not contain secrets or signed URLs.
+            message: The reason.
             code: The errno that the operation returned, when it failed.
         """
-        line = (time.time(), clean(path), clean(message))
         name = owner(path, self._names)
+        found = {
+            "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "provider": name,
+            "path": _safe(path),
+            "errno": None if code is None else errno.errorcode.get(code),
+            "message": _safe(message),
+        }
+        line = json.dumps(found).encode() + b"\n"
         with self._lock:
             self._lines.append(line)
             if name is not None:
-                self._providers[name].append((*line, code))
+                self._providers[name].append(line)
 
-    def text(self) -> str:
-        """Return the log as ``time<TAB>path<TAB>message`` lines, oldest first."""
+    def lines(self) -> bytes:
+        """Return every kept line of the mount, oldest first.
+
+        Each line is an object with ``time`` (UTC), ``provider`` (or
+        ``null``), ``path``, ``errno`` (its symbolic name, or ``null``), and
+        ``message``.
+        """
         with self._lock:
-            lines = list(self._lines)
-        return "".join(f"{_stamp(at)}\t{path}\t{text}\n" for at, path, text in lines)
+            return b"".join(self._lines)
 
     def status(self, name: str) -> bytes:
-        """Return the entries of the provider ``name`` as JSON lines, oldest first.
+        """Return the kept lines of the provider ``name``, oldest first.
 
         Args:
             name: A provider name.
 
         Returns:
-            One object per line, with ``time``, ``path``, ``errno`` (its
-            symbolic name, or ``null``), and ``message``; empty for an
-            unknown name.
+            The lines, as :meth:`lines` gives them; empty for an unknown name.
         """
         with self._lock:
-            lines = list(self._providers.get(name, ()))
-        return "".join(
-            json.dumps(
-                {
-                    "time": _stamp(at),
-                    "path": path,
-                    "errno": None if code is None else errno.errorcode.get(code),
-                    "message": text,
-                }
-            )
-            + "\n"
-            for at, path, text, code in lines
-        ).encode()
+            return b"".join(self._providers.get(name, ()))
 
 
-def _stamp(at: float) -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))
+def _safe(text: str) -> str:
+    return clean(URL.sub(lambda m: redact(m.group()), text))

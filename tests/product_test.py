@@ -14,7 +14,7 @@ from stacfs.nodes.mount import Mount
 from stacfs.nodes.payload import Payload
 from stacfs.products.parse import parse
 from stacfs.products.tree import tree
-from tests.fakes import ZIP, ls, make, node, with_tree
+from tests.fakes import ZIP, logged, ls, make, node, with_tree
 
 BASE = "/cdse/a%2Fb/S2A_1"
 ROOT = ZIP.removesuffix("/$value")
@@ -90,8 +90,8 @@ def test_the_tree_lists_plain_names_in_server_order(
     mount = mounted(tmp_path, fetch)
     assert ls(mount, f"{BASE}/Product") == [SAFE]
     assert ls(mount, f"{BASE}/Product/{SAFE}") == ["manifest.safe", "GRANULE"]
-    assert "3 entries are not listed" in mount.log.text()
-    assert "evil" not in mount.log.text()
+    assert "3 entries are not listed" in logged(mount.log)
+    assert "evil" not in logged(mount.log)
 
 
 def test_known_entries_equal_their_lookups(tmp_path: Path, fetch: Fetch) -> None:
@@ -149,7 +149,7 @@ def test_a_failed_listing_is_eio_and_logs_the_way_to_the_zip(
     with pytest.raises(StacError) as err:
         ls(mount, f"{BASE}/Product")
     assert err.value.code == EIO
-    assert hint in mount.log.text()
+    assert hint in logged(mount.log)
 
 
 def test_without_a_tree_the_zip_rules_stay(tmp_path: Path) -> None:

@@ -4,21 +4,21 @@ from pathlib import Path, PurePosixPath
 
 from stacfs._vendor.mfusepy import FUSE, fuse_fi_p
 from stacfs.fs.stacfs import Stacfs
-from stacfs.paths.reserved import STATUS
+from stacfs.paths.reserved import LOG, META, STATUS
 
 
 class _Direct(FUSE):
-    """Opens ``/{p}/status.jsonl`` with ``direct_io``.
+    """Opens ``/.stac/log.jsonl`` and ``/{p}/status.jsonl`` with ``direct_io``.
 
-    The file grows while the kernel keeps its old size, so its reads skip
-    the page cache (§12).
+    The files grow while the kernel keeps their old size, so their reads
+    skip the page cache (§12).
     """
 
     def open(self, path: bytes, fip: fuse_fi_p) -> int:
-        """Open as mfusepy does, then mark a provider status file."""
+        """Open as mfusepy does, then mark an error log."""
         found = super().open(path, fip)
         parts = PurePosixPath(path.decode(self.encoding, self.errors)).parts
-        if len(parts) == 3 and parts[2] == STATUS:
+        if parts == ("/", META, LOG) or (len(parts) == 3 and parts[2] == STATUS):
             fip.contents.direct_io = 1
         return found
 
@@ -30,7 +30,7 @@ def launch(ops: Stacfs, mountpoint: Path, *, foreground: bool, debug: bool) -> N
     accepts writes (D3); every other mutation returns ``EROFS``. Inode
     numbers come from ``getattr`` (``use_ino``), and the kernel keeps
     entries and attributes for 10 seconds and misses for 1 second (§11);
-    the provider status files skip the page cache (§12).
+    the error logs skip the page cache (§12).
 
     Args:
         ops: The FUSE operations.

@@ -12,7 +12,7 @@ from stacfs.config.model import Config
 from stacfs.config.view import view
 from stacfs.errorlog import ErrorLog
 from stacfs.nodes.source import Source
-from stacfs.paths.reserved import LLMS, META
+from stacfs.paths.reserved import LLMS, LOG, META
 from stacfs.tally import Tally
 
 
@@ -46,11 +46,7 @@ def meta(
             (LLMS,): partial(bytes, guide.encode()),
             (META, "config.json"): partial(bytes, settings + b"\n"),
             (META, "providers.json"): partial(listing, sources),
-            (META, "errors.log"): partial(_encoded, log),
+            (META, LOG): log.lines,
             (META, "stats.json"): tally.json,
         }
     )
-
-
-def _encoded(log: ErrorLog) -> bytes:
-    return log.text().encode()

@@ -23,7 +23,7 @@ def loc(path: str) -> Location:
     ("path", "kind", "parts", "rest"),
     [
         ("/", "object", (), ()),
-        ("/.stac/errors.log", "object", (".stac", "errors.log"), ()),
+        ("/.stac/log.jsonl", "object", (".stac", "log.jsonl"), ()),
         ("/llms.txt", "object", ("llms.txt",), ()),
         ("/pc", "object", ("pc",), ()),
         (

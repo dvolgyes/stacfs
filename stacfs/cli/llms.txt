@@ -16,7 +16,7 @@ Item IDs in the examples are illustrative; list a directory to see real ones.
 - A listing of a directory sends at most the requests that the listing needs; it never downloads asset data.
 - Data files are byte-exact proxies of the remote objects: a read of bytes `a` to `b` fetches those bytes, not the whole file.
 - No URL with credentials and no credential appears anywhere in the mount: every `href` is redacted, and data is read only through the mount.
-- Errors are reported as errno values; `/.stac/errors.log` and the `status.json` of a query directory give the reasons.
+- Errors are reported as errno values; `/.stac/log.jsonl` and the `status.json` of a query directory give the reasons.
 - Accesses run in parallel, up to 10 at a time, also in one directory: parallel `stat` or `cat` calls on the items of one collection or the files of one item each wait only for their own requests.
 
 ## Layout
@@ -27,7 +27,7 @@ Item IDs in the examples are illustrative; list a directory to see real ones.
 ├── .stac/                       files about the mount itself
 │   ├── config.json              the settings, without secrets
 │   ├── providers.json           each provider: name, target, kind, status
-│   ├── errors.log               the last 100 errors
+│   ├── log.jsonl                every error of the mount, the last 1,000,000, one JSON object per line
 │   └── stats.json               live counts: requests, bytes, connections, block cache use
 ├── ?q=EXPR/                     a query over all providers (not listed)
 └── {provider}/
@@ -88,7 +88,7 @@ Item IDs in the examples are illustrative; list a directory to see real ones.
   - A provider whose root is on a private network (`10.x`, `172.16.x` to `172.31.x`, `192.168.x`, IPv6 `fc00::/7`) also follows links to private hosts, and `http` links to private hosts.
   - A provider whose root is on this machine (`127.x`, `0.0.0.0`, `::1`, or a local file) also follows links to this machine, by `http` or `https`.
   - No provider follows `file`, `ftp`, or other links, or links to link-local addresses such as `169.254.169.254`.
-  - A refused link fails the read or listing that needs it with `EACCES`, and the reason goes to `/.stac/errors.log` and `/{p}/status.jsonl`.
+  - A refused link fails the read or listing that needs it with `EACCES`, and the reason goes to `/.stac/log.jsonl` and `/{p}/status.jsonl`.
 - A root host name is resolved once, at mount; a name that does not resolve then stops the mount.
   When a root later stops resolving or answering, each operation that needs it fails (`EIO`), and `/{p}/status.jsonl` says why.
 - Two providers can hold the same acquisition under different item IDs.
@@ -165,7 +165,7 @@ Collection assets have only `assets/{key}/data.{ext}`.
   Planetary Computer Sentinel-2 L2A gives `B04.tif`, `SCL.tif`, and `visual.tif`; Earth Search gives `red.tif`, `nir.tif`, and `scl.tif`; Copernicus Data Space gives `B04_10m.jp2`.
 - A provider or the mount configuration can rename data files by trusted rules; catalog data cannot.
   `met_nbs` names its download asset `product.zip`.
-- When two assets of one item get the same name, neither gets a data file in the item directory; both stay readable in `assets/{key}/`, and `/.stac/errors.log` names them.
+- When two assets of one item get the same name, neither gets a data file in the item directory; both stay readable in `assets/{key}/`, and `/.stac/log.jsonl` names them.
 
 ## Reading data
 
@@ -233,12 +233,12 @@ Open a VRT in place; a copy outside the mount loses its sources.
   Asset fields win over item properties of the same name.
 - The VRT covers the union of its sources' extents at the finest pixel size; coarser sources (for example a 20 m band beside 10 m bands) are resampled by GDAL.
 - A VRT is built from metadata only, so listing `vrt/` and `stat` of a VRT send no request.
-- A VRT that cannot be built does not exist (`ENOENT`), and `/.stac/errors.log` says why.
+- A VRT that cannot be built does not exist (`ENOENT`), and `/.stac/log.jsonl` says why.
   Causes: sources with different CRS, a missing `proj:` field or data type, a rotated grid, or an unknown key.
 - Band table: some catalogs give no data types (Planetary Computer Sentinel-2 L2A has `eo:bands` but no `raster:bands`).
   For these, a trusted table of the provider or of the mount configuration gives the data types, and the VRT exists.
   The first `open` of such a VRT reads the first 256 KiB of each of those assets and checks the TIFF header against the table: band count, data type, size, and nodata.
-  On a difference, or when the file is not a TIFF, `open` fails with `EIO`, and `/.stac/errors.log` names the VRT, the asset, and the difference.
+  On a difference, or when the file is not a TIFF, `open` fails with `EIO`, and `/.stac/log.jsonl` names the VRT, the asset, and the difference.
 
 ## Product trees and zips
 
@@ -251,7 +251,7 @@ Open a VRT in place; a copy outside the mount loses its sources.
   - A directory inside it lists entries in zip order; `ls` sorts by name, while `ls -U`, `find`, and `os.scandir` keep zip order.
   - `open` of a member returns at once; the first `read` waits until the member is extracted and its CRC-32 is checked.
     One stream extracts the opened member and then the following members, so reading the members in zip order is fastest.
-  - A member that fails its check gives `EIO`, and `/.stac/errors.log` names it.
+  - A member that fails its check gives `EIO`, and `/.stac/log.jsonl` names it.
   - Member names with characters other than `A-Z a-z 0-9 . _ -` are not listed.
 
 ## Pages
@@ -323,7 +323,7 @@ Python, GDAL, and rasterio take the path as given.
 - Repeated `{prop}@{op}` constraints all apply: `eo:cloud_cover@ge=5&eo:cloud_cover@le=20`.
   A repeated `bbox`, `datetime`, `limit`, or `sortby` in one name gives `ENOENT`.
 - `collections=` accepts collection directory names and collection IDs.
-- An unknown key or a malformed value gives `ENOENT`, and `/.stac/errors.log` says why.
+- An unknown key or a malformed value gives `ENOENT`, and `/.stac/log.jsonl` says why.
 - `/{p}/queryables.json` and `/{p}/{coll}/queryables.json` list the properties that a STAC API can filter on.
 
 **Labels.**
@@ -453,26 +453,31 @@ A name longer than 255 bytes becomes its first 200 bytes, `~`, and 16 hex digits
 | `EACCES` | the server refused the request (401, 403), a login is missing, a URL was refused by policy, or the server sent a login page instead of data; also `access(W_OK)` outside the writable surface |
 | `EIO` | the server failed or timed out after retries (a rate-limited server that states its wait in `Retry-After` gets that wait plus 1 s, up to `max_retry_after_seconds`); a query in state `error`; a size that cannot be found; a page walk beyond `max_page_walk`; a VRT whose files differ from its band table; a zip member that fails its check; an internal error |
 
-An errno carries no reason: read `/.stac/errors.log`, whose lines are `time<TAB>path<TAB>reason`, oldest first, the last 100 errors.
+An errno carries no reason: read the error logs.
 For a query, `status.json` holds the reason.
 
-`/{p}/status.jsonl` holds the last 500 errors of the provider `p`, oldest first, one JSON object per line:
+- `/.stac/log.jsonl` holds every error of the mount, the last 1,000,000, oldest first.
+- `/{p}/status.jsonl` holds the errors of the provider `p` only, the last 500, oldest first.
+  An error belongs to `p` when its path is below `/{p}/`, also inside a root query, as in `/?q=limit=10/{p}/…`.
+  The file is always there, and empty while `p` has no errors.
+
+Both have one JSON object per line, with the same fields:
 
 ```
-{"time": "2026-12-07T10:15:02Z", "path": "/mpc/sentinel-2-l2a/S2B_1/B04.tif", "errno": "EIO", "message": "GET example.blob.core.windows.net/…: ConnectError"}
+{"time": "2026-12-07T10:15:02Z", "provider": "mpc", "path": "/mpc/sentinel-2-l2a/S2B_1/B04.tif", "errno": "EIO", "message": "GET example.blob.core.windows.net/…: ConnectError"}
 ```
 
+- `time` is UTC.
+- `provider` is the provider of the path, or `null` for an error outside a provider.
 - `errno` is the symbolic name of the error that the operation returned, or `null` for a note that failed no operation.
-- An error belongs to `p` when its path is below `/{p}/`, also inside a root query, as in `/?q=limit=10/{p}/…`.
-- Each such error is also in `/.stac/errors.log`.
-- The file is always there, and empty while `p` has no errors.
-- Each read shows the current lines: the kernel does not cache this file, so its listed size can be out of date.
+- URLs in `path` and `message` have no user info and no query values, so no log holds a credential.
+- Each read shows the current lines: the kernel does not cache these files, so their listed size can be out of date.
 
 ## The /.stac directory
 
 - `config.json`: the settings of this mount, without secrets: network limits, search and cache limits, the providers, the asset rename rules (`asset_names`), the band table rows (`asset_bands`), and `cdse_zip`.
 - `providers.json`: each provider with its name, target, kind, and status; reading it checks that each root document can be read.
-- `errors.log`: the last 100 errors.
+- `log.jsonl`: every error of the mount, the last 1,000,000 (see the errors section).
 - `stats.json`: live counts since the mount started; they never reset.
   Read it before and after a command to see what the command cost.
   - `since`: the UTC time when counting started.
@@ -553,7 +558,7 @@ rmdir 'earth_search/?q=field'
 Find out why something failed:
 
 ```
-tail -5 .stac/errors.log
+tail -5 .stac/log.jsonl
 cat .stac/providers.json
 ```
 

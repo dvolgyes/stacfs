@@ -22,7 +22,7 @@ from stacfs.providers.builtins import BUILTINS
 from stacfs.zips.cache import ZipCache
 from stacfs.zips.space import Space
 from stacfs.zips.unzip import Unzip
-from tests.fakes import Backend, Remote, make
+from tests.fakes import Backend, Remote, logged, make
 from tests.zips.packed import DEFLATED, STORED, pack
 from tests.zips.rig import Net
 
@@ -151,7 +151,7 @@ def test_listed_attributes_equal_getattr(zipped: Rig) -> None:
 
 def test_unplain_members_are_counted_in_the_log_not_named(zipped: Rig) -> None:
     names(zipped.ops, DIR)
-    text = zipped.mount.log.text()
+    text = logged(zipped.mount.log)
     assert f"{DIR}\t1 zip members are not listed" in text
     assert "evil" not in text
 
@@ -188,7 +188,7 @@ def test_a_corrupt_member_fails_naming_it_and_the_zip_file(
     fh = broken.ops.open(path, os.O_RDONLY)
     assert errno(lambda: broken.ops.read(None, 10, 0, fh)) == EIO
     broken.ops.release(None, fh)
-    text = broken.mount.log.text()
+    text = logged(broken.mount.log)
     assert "zip member S2A.SAFE/GRANULE/B02.jp2 of " in text
     assert f"{ITEM}/assets/" in text
     assert "/data.zip" in text
@@ -201,7 +201,7 @@ def test_an_unreadable_zip_fails_and_names_the_zip_file(
     broken = rigs(b"not a zip" * 100)
     assert errno(lambda: names(broken.ops, DIR)) == EIO
     assert errno(lambda: broken.ops.getattr(f"{DIR}/README", None)) == EIO
-    text = broken.mount.log.text()
+    text = logged(broken.mount.log)
     assert f"{ITEM}/assets/" in text
     assert "/data.zip: " in text
     assert URL not in text

@@ -348,6 +348,7 @@ class Launched:
         self, ops: Stacfs, mountpoint: Path, *, foreground: bool, debug: bool
     ) -> None:
         self.calls.append((ops, mountpoint, foreground, debug))
+        logger.info("serving")
 
 
 def blob(ops: Stacfs, path: str) -> bytes:
@@ -419,7 +420,7 @@ def test_main_mounts_with_defaults(tmp_path: Path, launched: Launched) -> None:
     code, output = run(tmp_path)
     assert code == 0, output
     [(ops, point, foreground, debug)] = launched.calls
-    assert (point, foreground, debug) == (tmp_path / "mnt", True, False)
+    assert (point, foreground, debug) == (tmp_path / "mnt", False, False)
     assert [e[0] for e in ops.readdir("/", 0)][2:] == [".stac", "llms.txt", *ALL]
     assert json.loads(blob(ops, "/.stac/config.json"))["cdse_zip"] is False
     assert not any((tmp_path / "cache" / "mounts").iterdir())
@@ -433,12 +434,12 @@ def test_main_flags(tmp_path: Path, launched: Launched) -> None:
         "--cdse-zip",
         "-m",
         "own=https://own.example/",
-        "-b",
+        "-f",
         "-d",
     )
     assert code == 0, output
     [(ops, _, foreground, debug)] = launched.calls
-    assert (foreground, debug) == (False, True)
+    assert (foreground, debug) == (True, True)
     names = [e[0] for e in ops.readdir("/", 0)][2:]
     assert names == [
         ".stac",
@@ -449,6 +450,22 @@ def test_main_flags(tmp_path: Path, launched: Launched) -> None:
         "own",
     ]
     assert json.loads(blob(ops, "/.stac/config.json"))["cdse_zip"] is True
+
+
+@pytest.mark.parametrize(
+    ("args", "shown"),
+    [((), ("--foreground",)), (("-f",), ("serving",))],
+)
+def test_main_logs_to_the_display_only_until_it_detaches(
+    tmp_path: Path, launched: Launched, args: tuple[str, ...], shown: tuple[str, ...]
+) -> None:
+    logfile = tmp_path / "stacfs.log"
+    code, output = run(tmp_path, "-l", str(logfile), *args)
+    assert code == 0, output
+    hidden = {"--foreground", "serving"} - set(shown)
+    assert all(word in output for word in shown)
+    assert not any(word in output for word in hidden)
+    assert "serving" in logfile.read_text()
 
 
 @pytest.mark.parametrize(

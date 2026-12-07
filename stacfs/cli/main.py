@@ -75,8 +75,8 @@ def _providers[F: Callable[..., None]](command: F) -> F:
 @click.option(
     "-f/-b",
     "--foreground/--background",
-    default=True,
-    help="Stay in the foreground (default) or detach.",
+    default=False,
+    help="Stay in the foreground, or detach (default).",
 )
 @click.option("-d", "--debug-fuse", is_flag=True, help="Print each FUSE request.")
 @click.option(
@@ -94,6 +94,9 @@ def _providers[F: Callable[..., None]](command: F) -> F:
 def main(ctx: click.Context, *, mountpoint: Path, **options: Unpack[Options]) -> None:
     """Mount STAC catalogs at MOUNTPOINT as a directory tree.
 
+    In the background, log lines go to the display only until the mount
+    detaches; after that, only the log file receives them.
+
     Args:
         ctx: The click context; it holds the ``--provider-{flag}`` values.
         mountpoint: An existing directory.
@@ -102,7 +105,7 @@ def main(ctx: click.Context, *, mountpoint: Path, **options: Unpack[Options]) ->
     Raises:
         click.ClickException: When a check refuses the mount.
     """
-    logs(options["logfile"], options["loglevel"])
+    display = logs(options["logfile"], options["loglevel"])
     disabled = frozenset(
         flag
         for flag in BUILTINS
@@ -131,6 +134,11 @@ def main(ctx: click.Context, *, mountpoint: Path, **options: Unpack[Options]) ->
         ops = build(plan, work.path, stack)
         names = ", ".join(spec.name for spec in plan.specs)
         logger.info("mounting {} at {}", names, mountpoint)
+        if not options["foreground"]:
+            logger.info(
+                "running in the background; -f/--foreground keeps it in the foreground"
+            )
+            logger.remove(display)
         launch(
             ops,
             mountpoint,

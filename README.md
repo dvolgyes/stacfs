@@ -33,7 +33,7 @@ uv run stacfs --help
 
 ```sh
 mkdir -p ~/stac
-uv run stacfs ~/stac                # stays in the foreground; -b detaches
+uv run stacfs ~/stac                # detaches; -f stays in the foreground
 ```
 
 In another shell:

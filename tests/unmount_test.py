@@ -12,7 +12,7 @@ import pytest
 
 from stacfs.cli.data import data
 from stacfs.config.model import Config
-from stacfs.net.guard import Guard
+from stacfs.net.reach import Reach
 from stacfs.net.transport import Guarded
 from stacfs.tally import Tally
 
@@ -67,9 +67,12 @@ def test_unmount_ends_a_running_sibling_request_at_once(
     base = f"http://127.0.0.1:{server.server_address[1]}"
     a, b, slow = f"{base}/a", f"{base}/b", f"{base}/slow"
     stack = ExitStack()
-    client = httpx2.Client(transport=Guarded(Guard(frozenset({"127.0.0.1"}))))
+    client = httpx2.Client(transport=Guarded(Reach.LOOPBACK))
     stack.callback(client.close)
-    _, reader = data(client, (), Config(), tmp_path, stack, tally=Tally())
+    _, readers = data(
+        {Reach.LOOPBACK: client}, (), Config(), tmp_path, stack, tally=Tally()
+    )
+    reader = readers[Reach.LOOPBACK]
     assert reader.size(a, None, siblings=lambda: [b, slow]) == 100
     assert reader.size(b, None, siblings=lambda: [slow]) == 100
     assert server.seen.wait(5)

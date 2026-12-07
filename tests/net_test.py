@@ -5,49 +5,29 @@ import json
 import socket
 import threading
 from collections.abc import Iterator
+from contextlib import ExitStack
 from datetime import UTC, datetime
 from errno import EACCES
+from pathlib import Path
 
+import httpcore2
 import httpx2
 import pytest
 
+from stacfs.cli.data import data
+from stacfs.config.model import Config
 from stacfs.config.net import Net
 from stacfs.errors import StacError
-from stacfs.net.address import public
 from stacfs.net.bare import bare
 from stacfs.net.fetcher import Fetcher
 from stacfs.net.guard import Guard
 from stacfs.net.measure import Measure
+from stacfs.net.reach import Reach
 from stacfs.net.redact import redact
 from stacfs.net.retry import wait
 from stacfs.net.transport import Guarded
 from stacfs.net.window import Window
 from stacfs.tally import Tally
-
-
-@pytest.mark.parametrize(
-    ("ip", "ok"),
-    [
-        ("8.8.8.8", True),
-        ("2606:4700::1111", True),
-        ("127.0.0.1", False),
-        ("10.0.0.1", False),
-        ("172.16.0.1", False),
-        ("192.168.1.1", False),
-        ("169.254.169.254", False),
-        ("100.64.0.1", False),
-        ("0.0.0.0", False),
-        ("224.0.0.1", False),
-        ("::1", False),
-        ("fe80::1%eth0", False),
-        ("fd00::1", False),
-        ("::ffff:127.0.0.1", False),
-        ("::ffff:8.8.8.8", True),
-        ("ff02::1", False),
-    ],
-)
-def test_public(ip: str, ok: bool) -> None:
-    assert public(ip) is ok
 
 
 class Ok(http.server.BaseHTTPRequestHandler):
@@ -139,14 +119,14 @@ def keepalive() -> Iterator[Counted]:
 
 def test_sizes_reuse_one_connection(keepalive: Counted) -> None:
     url = f"http://127.0.0.1:{keepalive.server_address[1]}/a.tif"
-    with httpx2.Client(transport=Guarded(Guard(frozenset({"127.0.0.1"})))) as client:
+    with httpx2.Client(transport=Guarded(Reach.LOOPBACK)) as client:
         fetcher = Fetcher(client, (), Net())
         assert [fetcher.size(url) for _ in range(3)] == [Measure(1000)] * 3
     assert keepalive.connections == 1
 
 
 def served(server: Counted) -> tuple[httpx2.Client, str]:
-    guarded = Guarded(Guard(frozenset({"127.0.0.1"})))
+    guarded = Guarded(Reach.LOOPBACK)
     return httpx2.Client(
         transport=guarded
     ), f"http://127.0.0.1:{server.server_address[1]}"
@@ -167,7 +147,7 @@ def test_small_replies_keep_the_connection(keepalive: Counted) -> None:
 def test_requests_are_counted_by_host_and_status_class(keepalive: Counted) -> None:
     tally = Tally()
     base = f"http://127.0.0.1:{keepalive.server_address[1]}"
-    guarded = Guarded(Guard(frozenset({"127.0.0.1"}), tally=tally))
+    guarded = Guarded(Reach.LOOPBACK, tally=tally)
     with httpx2.Client(transport=guarded) as client:
         fetcher = Fetcher(client, (), Net(), sleep=lambda _: None)
         for path in ("/moved", "/busy", "/doc"):
@@ -194,7 +174,7 @@ def test_a_request_without_reply_counts_as_failed() -> None:
         free.bind(("127.0.0.1", 0))
         port = free.getsockname()[1]
     tally = Tally()
-    guarded = Guarded(Guard(frozenset({"127.0.0.1"}), tally=tally))
+    guarded = Guarded(Reach.LOOPBACK, tally=tally)
     with httpx2.Client(transport=guarded) as client, pytest.raises(httpx2.ConnectError):
         _ = client.get(f"http://127.0.0.1:{port}/")
     counts = json.loads(tally.json())["hosts"]["127.0.0.1"]
@@ -203,7 +183,7 @@ def test_a_request_without_reply_counts_as_failed() -> None:
 
 def test_a_request_that_the_guard_refuses_counts_as_failed(local: int) -> None:
     tally = Tally()
-    guarded = Guarded(Guard(frozenset(), tally=tally))
+    guarded = Guarded(Reach.PRIVATE, tally=tally)
     with httpx2.Client(transport=guarded) as client, pytest.raises(StacError):
         _ = client.get(f"http://127.0.0.1:{local}/")
     counts = json.loads(tally.json())["hosts"]["127.0.0.1"]
@@ -230,8 +210,8 @@ def test_a_large_error_body_is_not_read(keepalive: Counted) -> None:
     assert keepalive.connections == 2
 
 
-def test_guard_refuses_loopback(local: int) -> None:
-    with httpx2.Client(transport=Guarded(Guard(frozenset()))) as client:
+def test_a_private_provider_does_not_reach_loopback(local: int) -> None:
+    with httpx2.Client(transport=Guarded(Reach.PRIVATE)) as client:
         with pytest.raises(StacError) as err:
             client.get(f"http://127.0.0.1:{local}/")
         assert err.value.code == EACCES
@@ -239,9 +219,55 @@ def test_guard_refuses_loopback(local: int) -> None:
             client.get(f"http://localhost:{local}/")
 
 
-def test_guard_allows_trusted_host(local: int) -> None:
-    with httpx2.Client(transport=Guarded(Guard(frozenset({"127.0.0.1"})))) as client:
+def test_a_loopback_provider_reaches_loopback(local: int) -> None:
+    with httpx2.Client(transport=Guarded(Reach.LOOPBACK)) as client:
         assert client.get(f"http://127.0.0.1:{local}/").content == b"ok"
+
+
+@pytest.mark.parametrize("url", ["http://8.8.8.8/", "ftp://8.8.8.8/x"])
+def test_a_public_provider_refuses_other_schemes_before_connecting(url: str) -> None:
+    tally = Tally()
+    with httpx2.Client(transport=Guarded(Reach.PUBLIC, tally=tally)) as client:
+        with pytest.raises(StacError) as err:
+            client.get(url)
+        assert err.value.code == EACCES
+    assert json.loads(tally.json())["hosts"]["8.8.8.8"]["connections"] == 0
+
+
+class Reached(Exception):
+    """The address that a guard connected to."""
+
+
+def dialed(_: object, host: str, *__: object) -> httpcore2.NetworkStream:
+    raise Reached(host)
+
+
+@pytest.mark.parametrize(
+    ("allowed", "found"),
+    [
+        ({Reach.PUBLIC}, None),
+        ({Reach.PUBLIC, Reach.PRIVATE}, "10.0.0.1"),
+        ({Reach.PRIVATE, Reach.LOOPBACK}, "10.0.0.1"),
+        ({Reach.LOOPBACK}, "127.0.0.1"),
+    ],
+)
+def test_guard_connects_to_the_first_address_of_an_allowed_category(
+    monkeypatch: pytest.MonkeyPatch, allowed: set[Reach], found: str | None
+) -> None:
+    infos = [
+        (0, 0, 0, "", (a, 80)) for a in ("169.254.169.254", "10.0.0.1", "127.0.0.1")
+    ]
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_, **__: infos)
+    monkeypatch.setattr(httpcore2.SyncBackend, "connect_tcp", dialed)
+    guard = Guard(frozenset(allowed))
+    if found is None:
+        with pytest.raises(StacError) as err:
+            guard.connect_tcp("mixed.example", 80)
+        assert err.value.code == EACCES
+        return
+    with pytest.raises(Reached) as reached:
+        guard.connect_tcp("mixed.example", 80)
+    assert str(reached.value) == found
 
 
 def test_guard_turns_an_unresolved_name_into_a_connect_error(
@@ -252,7 +278,7 @@ def test_guard_turns_an_unresolved_name_into_a_connect_error(
 
     monkeypatch.setattr(socket, "getaddrinfo", unresolved)
     with (
-        httpx2.Client(transport=Guarded(Guard(frozenset()))) as client,
+        httpx2.Client(transport=Guarded(Reach.LOOPBACK)) as client,
         pytest.raises(httpx2.ConnectError, match="nowhere.invalid"),
     ):
         client.get("http://nowhere.invalid/")
@@ -301,3 +327,17 @@ def test_retry_wait(attempt: int, after: str | None, expected: float | None) -> 
 )
 def test_unparsable_urls_are_shown_without_parts(url: str) -> None:
     assert redact(url) == bare(url) == "(invalid URL)"
+
+
+def test_each_provider_category_fetches_through_its_own_client(
+    keepalive: Counted, tmp_path: Path
+) -> None:
+    client, base = served(keepalive)
+    public = httpx2.Client(transport=Guarded(Reach.PUBLIC))
+    with client, public, ExitStack() as stack:
+        clients = {Reach.PUBLIC: public, Reach.LOOPBACK: client}
+        fetchers, _ = data(clients, (), Config(), tmp_path, stack, tally=Tally())
+        assert fetchers[Reach.LOOPBACK].json(f"{base}/doc") == {"ok": True}
+        with pytest.raises(StacError) as err:
+            _ = fetchers[Reach.PUBLIC].json(f"{base}/doc")
+        assert err.value.code == EACCES

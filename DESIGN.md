@@ -253,10 +253,15 @@ Providers come from three sources:
 2. **Mapped providers:** `--map NAME=TARGET`, repeatable.
    `TARGET` is one of:
 
-   - an `https` or `http` URL of a STAC API landing page, or of a static Catalog or Collection document;
+   - an `https` URL of a STAC API landing page, or of a static Catalog or Collection document;
+     an `http` URL only when its host is a loopback or private address (§9.3);
    - an `s3`, `gs`, or `az` URL of a static Catalog or Collection document;
    - a local file path (absolute, relative to the working directory at mount, or a `file` URL) of a static Catalog or Collection document.
      A local document cannot refer to other local files (D26, §9.3).
+
+   The host of each root URL is resolved once at mount, and its addresses give the category of the provider (§9.3).
+   A root that does not resolve, or resolves to no usable address, refuses the whole mount with an error that names the provider.
+   After the mount, a root that stops resolving fails only the operation that needs it.
 
 3. **Config providers:** entries under `providers:` in the config file, with the same `name` and `target` fields as `--map`.
 
@@ -1182,7 +1187,7 @@ Requirements:
 
 - R1: A credential is sent only to the URL prefix it is configured for.
 - R2: A URL from catalog JSON cannot make stacfs read local files.
-  It cannot make stacfs read internal services unless the config allows it.
+  It cannot make stacfs read internal services, unless the provider root is itself on that kind of network (§9.3).
 - R3: No credential or signed URL reaches any file the agent can read.
 
 ### 9.2 Credentials (D7)
@@ -1297,14 +1302,43 @@ credentials:
 The local root file of a mapped provider is the only local file that stacfs reads for catalog data.
 It is named by the trusted command line or config, its real path is resolved once at mount, and it is read with the `max_json_bytes` limit.
 
-The fetcher (`net/fetcher.py`) checks every URL on every redirect hop before it opens it; the guarded transport (`net/guard.py`) checks the connected address.
+The fetcher (`net/fetcher.py`) checks every URL on every redirect hop before it opens it; the guarded transport (`net/transport.py`, `net/guard.py`) checks the scheme and the connected address.
 Credentials are configured only for the schemes below, so no credential can open another scheme.
 
-- **Schemes:** `https`, `http`, and the object-store schemes the transport supports (`s3`, `az`, `gs`).
-  `file` and local paths are never allowed for a URL from catalog JSON (D26).
-- **Hosts:** after DNS resolution, loopback, link-local (including `169.254.169.254`), private, unique-local, multicast, and unspecified addresses are refused.
-  Exceptions: hosts of provider root URLs (§3.1), and hosts listed in `allow_private_hosts`.
+**Address categories** (`net/reach.py`) form a chain: loopback, private, public.
+
+| Category | Addresses |
+| -- | -- |
+| Loopback | `127.0.0.0/8`, `0.0.0.0`, `::1`; also a local root file |
+| Private | `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7` (RFC 1918 and unique-local) |
+| Public | Global unicast addresses |
+| None | Link-local (including `169.254.169.254`), shared (`100.64.0.0/10`), multicast, reserved, and unspecified (`::`) addresses: always refused |
+
+IPv4-mapped IPv6 addresses take the category of their IPv4 address.
+
+Each provider has the category of its root (`net/rooted.py`): the highest category among the addresses of the root host, resolved once at mount (§3.1).
+An `s3`, `gs`, or `az` root is public and is not resolved.
+A provider reaches its own category and the categories below it, never a higher one:
+
+| Provider category | `https` reaches | `http` reaches |
+| -- | -- | -- |
+| Public | public | nothing |
+| Private | public, private | private |
+| Loopback | public, private, loopback | private, loopback |
+
+So a private catalog can link to public data and to other private hosts, but not to `127.0.0.1`.
+A public catalog reaches public `https` hosts only.
+
+Each category has its own HTTP client, transport, and connection pools (`cli/clients.py`), so a connection that one category may use is never handed to another.
+The fetchers of all categories share the credentials, the per-host limits, and the spool (`Fetcher.scoped`).
+
+- **Schemes:** `https`, and `http` as in the table above.
+  An `s3` or `gs` URL is mapped to its public `https` endpoint first.
+  An `az` or `abfs` URL is read only through a matching `Storage` credential (§9.4); without one it is refused.
+  `file`, `ftp`, local paths, and all other schemes are never allowed for a URL from catalog JSON (D26).
+- **Hosts:** the transport resolves each host itself and connects only to an address of a category that the provider reaches.
   The check applies to the address actually connected, so DNS rebinding cannot bypass it.
+  An earlier `allow_private_hosts` config key is refused at load with a pointer to this section.
 - **Redirects:** at most 5; each hop passes the same policy.
 - **Size:** JSON responses above `max_json_bytes` (default 64 MiB) are refused.
 
@@ -1355,9 +1389,9 @@ Evidence for the fsspec mismatch (fsspec 2026.9.0, `fsspec/implementations/http.
 Evidence against obstore (0.12.1): its `ClientConfig` has proxy, timeout, `allow_http`, and `randomize_addresses` options, but no resolver or connect hook, so check 2 cannot be met.
 httpx2 meets the checks:
 
-1. The `Guard` network backend resolves each host itself and connects only to public or trusted addresses (check 2, tested against a local server).
+1. The `Guard` network backend resolves each host itself and connects only to addresses of the categories its provider reaches (check 2, tested against a local server).
 2. Redirects are followed by hand; each hop is checked against the URL policy and matched against the credentials again (check 3, tested).
-3. Residual dependency: `Guarded` replaces the private `_pool` attribute of `httpx2.HTTPTransport` to install the backend.
+3. Residual dependency: `Pooled`, a subclass of `httpx2.HTTPTransport`, replaces the inherited `_pool` attribute to install the backend.
    The guard tests fail if a httpx2 release changes this attribute.
 
 Requirements on any transport, observed on real providers (§19.1):
@@ -1403,6 +1437,8 @@ Requirements on any transport, observed on real providers (§19.1):
 | Secrets inside non-`href` JSON fields. | Not redacted. | Catalog provider; documented in `/llms.txt` |
 | Agent copies data out through its other tools. | Out of scope. | Operator of the agent |
 | DNS rebinding, if a transport cannot check the connected address (§9.4 check 2). | Open until P1.5. | Project owner |
+| The block cache and the spool are keyed by URL and shared by all provider categories. Bytes that a private or loopback provider read can be served to a public provider that links to the same URL, without a connection. | Accepted at the owner's request: the public catalog must already know the internal URL, and the bytes come only from the cache. | Project owner |
+| The fsspec filesystems of `Storage` credentials connect without the `Guard`, so their endpoints are not checked by category. | Accepted: the operator configures each endpoint, and only URLs under a credential prefix reach them. | Operator |
 | An `s3://` href names a bucket of a non-AWS S3 service. Copernicus Data Space hrefs are `s3://eodata/…` on `eodata.dataspace.copernicus.eu`; an AWS bucket named `eodata` also exists and belongs to someone else. | Reduced: with the D30 login, Copernicus Data Space data is read through the OData alternate, not through `s3://`. Open for CDSE S3 keys: stacfs must take the endpoint from the asset's `storage:schemes` or from the provider record, and never read a non-AWS bucket from AWS. | Project owner |
 | The CDSE password stays in process memory for the whole mount, so that stacfs can log in again after the refresh token expires (3600 s). A core dump or a process with `ptrace` rights can read it. | Accepted for a user mount; the alternative is a remount every hour. | Project owner |
 | `--cdse-pass` exposes the password to other local users (§9.5). | Accepted at the owner's request; environment and `.env` are the recommended sources. | Project owner |

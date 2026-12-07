@@ -1,67 +1,85 @@
 """An httpx2 transport whose connections pass a ``Guard`` (§9.3, §9.4)."""
 
-import httpcore2
+from errno import EACCES
+
 import httpx2
 
+from stacfs.errors import StacError
+from stacfs.net.bare import bare
 from stacfs.net.guard import Guard
+from stacfs.net.pooled import Pooled
+from stacfs.net.reach import Reach, reachable
 from stacfs.tally import Tally
 
 
-class Guarded(httpx2.HTTPTransport):
-    """An HTTP transport that connects through a ``Guard``.
+class Guarded(httpx2.BaseTransport):
+    """An HTTP transport for the providers of one category.
 
-    ``httpx2.HTTPTransport`` takes no network backend, so the constructor
-    replaces its connection pool with one that uses the guard. Proxies from
-    the environment are not used, because a proxy would hide the connected
-    address. An idle connection stays in the pool for 90 s, so a reader that
-    pauses between files does not pay a new TLS handshake; a connection that
-    the server closed first is not reused.
+    Each scheme has its own connection pool, whose ``Guard`` allows the
+    address categories that :func:`reachable` gives for the category and the
+    scheme; a request whose scheme reaches nothing is refused with
+    ``EACCES``. Pools are never shared between categories, so a connection
+    made for a loopback provider is never reused for a public one.
 
-    Each request is counted in the guard's tally, by host and by status
-    class; a request that ends without a reply, for any reason, counts as
-    ``failed``.
+    Each request is counted in the tally, by host and by status class; a
+    request that ends without a reply, for any reason, counts as ``failed``.
 
-    :ivar _pool: The connection pool, with the guard as network backend.
-    :ivar _tally: The guard's tally.
+    :ivar _pools: Scheme to its transport.
+    :ivar _tally: Counts requests, connections, and bytes per host.
     """
 
-    _pool: httpcore2.ConnectionPool | httpcore2.HTTPProxy | httpcore2.SOCKSProxy
+    _pools: dict[str, Pooled]
     _tally: Tally
 
-    def __init__(self, guard: Guard, *, connections: int = 64) -> None:
+    def __init__(
+        self, reach: Reach, *, tally: Tally | None = None, connections: int = 64
+    ) -> None:
         """Create the transport.
 
         Args:
-            guard: The network backend that checks each connected address.
-            connections: Most open connections in the pool.
+            reach: The category of the providers that use it.
+            tally: Counts requests, connections, and bytes per host; ``None``
+                counts into a tally of its own.
+            connections: Most open connections in each pool.
         """
-        context = httpx2.create_ssl_context(trust_env=False)
-        super().__init__(verify=context, trust_env=False)
-        self._pool = httpcore2.ConnectionPool(
-            ssl_context=context,
-            max_connections=connections,
-            max_keepalive_connections=connections,
-            keepalive_expiry=90.0,
-            network_backend=guard,
-        )
-        self._tally = guard.tally
+        self._tally = tally or Tally()
+        self._pools = {
+            scheme: Pooled(Guard(allowed, tally=self._tally), connections=connections)
+            for scheme in ("https", "http")
+            if (allowed := reachable(reach, scheme))
+        }
 
     def handle_request(self, request: httpx2.Request) -> httpx2.Response:
-        """Send ``request`` and count it.
+        """Send ``request`` through the pool of its scheme, and count it.
 
         Args:
             request: The request.
 
         Returns:
             The reply, its body not read yet.
+
+        Raises:
+            StacError: ``EACCES`` when the scheme is not allowed for this
+                category.
         """
         host = request.url.host
         self._tally.host(host, "requests")
         reply = None
         try:
-            reply = super().handle_request(request)
+            pool = self._pools.get(request.url.scheme)
+            if pool is None:
+                raise StacError(
+                    EACCES,
+                    f"{bare(str(request.url))}: {request.url.scheme} not allowed",
+                )
+            reply = pool.handle_request(request)
         finally:
             self._tally.host(
                 host, "failed" if reply is None else f"{reply.status_code // 100}xx"
             )
         return reply
+
+    def close(self) -> None:
+        """Close every pool."""
+        for pool in self._pools.values():
+            pool.close()

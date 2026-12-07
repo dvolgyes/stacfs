@@ -13,5 +13,5 @@ def ready(mount: Mount, source: Source, asset: Mapping[str, object]) -> Payload 
     url = href(asset, source.alternate)
     if url is None:
         return None
-    size = mount.reader.known(url, asset.get("file:size"))
-    return None if size is None else Payload(url, size)
+    size = mount.readers[source.spec.reach].known(url, asset.get("file:size"))
+    return None if size is None else Payload(url, size, source.spec.reach)

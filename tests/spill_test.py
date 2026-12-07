@@ -15,7 +15,7 @@ from stacfs.data.reader import Reader
 from stacfs.data.spool import Spool
 from stacfs.errors import StacError
 from stacfs.net.fetcher import Fetcher
-from stacfs.net.guard import Guard
+from stacfs.net.reach import Reach
 from stacfs.net.transport import Guarded
 
 SMALL = bytes(range(256)) * 2
@@ -91,7 +91,7 @@ def server() -> Iterator[Counted]:
 @pytest.fixture
 def reader(tmp_path: Path) -> Iterator[Reader]:
     spool = Spool(tmp_path, size=1 << 30, largest=1 << 30)
-    with httpx2.Client(transport=Guarded(Guard(frozenset({"127.0.0.1"})))) as client:
+    with httpx2.Client(transport=Guarded(Reach.LOOPBACK)) as client:
         fetcher = Fetcher(client, (), Net(retries=0), spill=spool.fill)
         yield Reader(fetcher, Blocks.sized(1 << 24), spool, ttl=60.0)
 
@@ -132,7 +132,7 @@ def test_a_whole_reply_above_the_spool_limit_fails_and_leaves_no_file(
     server: Counted, tmp_path: Path
 ) -> None:
     spool = Spool(tmp_path, size=1 << 30, largest=len(SMALL))
-    with httpx2.Client(transport=Guarded(Guard(frozenset({"127.0.0.1"})))) as client:
+    with httpx2.Client(transport=Guarded(Reach.LOOPBACK)) as client:
         fetcher = Fetcher(client, (), Net(retries=0), spill=spool.fill)
         reader = Reader(fetcher, Blocks.sized(1 << 24), spool, ttl=60.0)
         with pytest.raises(StacError) as err:

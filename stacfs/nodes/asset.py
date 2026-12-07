@@ -63,7 +63,8 @@ def asset(
         return payload
     if name == "size":
         return Blob(f"{payload.size}\n".encode())
-    return _access(mount.reader.access(payload.url, payload.size), doc, data)
+    reader = mount.readers[payload.reach]
+    return _access(reader.access(payload.url, payload.size), doc, data)
 
 
 def _known(
@@ -78,7 +79,7 @@ def _known(
     if payload is None:
         return found
     found |= {data: payload, "size": Blob(f"{payload.size}\n".encode())}
-    strategy = mount.reader.strategy(payload.url)
+    strategy = mount.readers[payload.reach].strategy(payload.url)
     if strategy is not None:
         found["access"] = _access(strategy, doc, data)
     return found

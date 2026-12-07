@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from stacfs.data.reader import Reader
 from stacfs.errorlog import ErrorLog
 from stacfs.names.registry import Names
+from stacfs.net.reach import Reach
 from stacfs.nodes.source import Source
 from stacfs.results.registry import Results
 from stacfs.search.queries import Queries
@@ -17,7 +18,7 @@ class Mount:
 
     :ivar sources: Provider directory name to provider.
     :ivar names: Encodes and decodes catalog names.
-    :ivar reader: Reads asset data.
+    :ivar readers: Read asset data, one per provider category in use (§9.3).
     :ivar meta: Path of a mount file (``/llms.txt``, ``/.stac/*``) to its content
         producer.
     :ivar log: The error log of the mount (D12).
@@ -27,7 +28,7 @@ class Mount:
 
     sources: Mapping[str, Source]
     names: Names
-    reader: Reader
+    readers: Mapping[Reach, Reader]
     meta: Mapping[tuple[str, ...], Callable[[], bytes]]
     log: ErrorLog
     results: Results

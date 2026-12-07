@@ -16,6 +16,7 @@ from stacfs.errorlog import ErrorLog
 from stacfs.invalid import Invalid
 from stacfs.names.registry import Names
 from stacfs.net.measure import Measure
+from stacfs.net.reach import Reach
 from stacfs.net.sink import Sink
 from stacfs.net.window import Window
 from stacfs.nodes.blob import Blob
@@ -174,7 +175,8 @@ def make(
         (META, "stats.json"): tally.json,
     }
     results = Results(Search(), ttl=60.0)
-    return Mount(sources, Names(), reader, meta, ErrorLog(), results, Queries(most=3))
+    readers = {Reach.PUBLIC: reader}
+    return Mount(sources, Names(), readers, meta, ErrorLog(), results, Queries(most=3))
 
 
 def using(mount: Mount, backend: Backend) -> Mount:

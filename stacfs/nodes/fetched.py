@@ -25,10 +25,10 @@ def fetched(
     url = href(asset, source.alternate)
     if url is None:
         return None
-    size = mount.reader.size(
+    size = mount.readers[source.spec.reach].size(
         url, asset.get("file:size"), siblings=lambda: _unknown(mount, source, siblings)
     )
-    return Payload(url, size)
+    return Payload(url, size, source.spec.reach)
 
 
 def _unknown(
@@ -36,5 +36,6 @@ def _unknown(
 ) -> Iterator[str]:
     for asset in assets:
         url = href(asset, source.alternate)
-        if url is not None and mount.reader.known(url, asset.get("file:size")) is None:
+        known = mount.readers[source.spec.reach].known
+        if url is not None and known(url, asset.get("file:size")) is None:
             yield url

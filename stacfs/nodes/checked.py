@@ -48,7 +48,9 @@ def _reason(mount: Mount, source: Source, typed: Typed, key: str) -> str | None:
     if payload is None:
         return f"{label}: no data file to check"
     layout = header(
-        mount.reader.read(payload.url, 0, min(BLOCK, payload.size), payload.size)
+        mount.readers[payload.reach].read(
+            payload.url, 0, min(BLOCK, payload.size), payload.size
+        )
     )
     if isinstance(layout, Invalid):
         return f"{label}: {layout.reason}"

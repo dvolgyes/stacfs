@@ -18,7 +18,6 @@ class Config:
     :ivar limits: Cache, result, and query limits.
     :ivar credentials: The ``credentials`` list.
     :ivar providers: The ``providers`` list.
-    :ivar private: Hosts allowed to resolve to private addresses (``allow_private_hosts``).
     :ivar names: The asset rename rules (``asset_names``), in order.
     :ivar bands: The band table (``asset_bands``), in order, before the
         built-in tables.
@@ -28,6 +27,5 @@ class Config:
     limits: Limits = field(default_factory=Limits)
     credentials: tuple[Entry, ...] = ()
     providers: tuple[Mapped, ...] = ()
-    private: frozenset[str] = frozenset()
     names: tuple[Rule, ...] = ()
     bands: tuple[Fill, ...] = ()

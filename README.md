@@ -86,6 +86,9 @@ These providers are built in and shown by default; `--no-provider-{flag}` hides 
 
 Add more with `--map NAME=TARGET`.
 `TARGET` is a STAC API landing page, or a static Catalog or Collection document: an `https`, `s3`, `gs`, or `az` URL, or a local file.
+An `http` URL is allowed only for a host on this machine or on a private network.
+Each root host must resolve when you mount, or the mount stops with an error.
+A provider follows catalog links only to hosts of the same kind or more public: a local root can link to private and public hosts, a private root to private and public hosts, a public root only to public `https` hosts.
 
 For Copernicus Data Space data, give the account with `--cdse-user` and `--cdse-pass`, or set `CDSE_USERNAME` and `CDSE_PASSWORD` in the environment, `.env.local`, or `.env` of the working directory.
 

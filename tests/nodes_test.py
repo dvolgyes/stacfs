@@ -8,6 +8,7 @@ import pytest
 
 from stacfs.assets.cog import NOTE
 from stacfs.errors import StacError
+from stacfs.net.reach import Reach
 from stacfs.nodes.mount import Mount
 from stacfs.nodes.payload import Payload
 from tests.fakes import DATA, TIF, Refusing, cat, ls, make, node, using
@@ -28,7 +29,7 @@ def test_root_and_meta(mount: Mount) -> None:
 def test_stats_count_the_blocks_that_reads_fetch(mount: Mount) -> None:
     before = json.loads(cat(mount, "/.stac/stats.json"))["blocks"]
     for _ in range(2):
-        assert mount.reader.read(TIF, 0, len(DATA), len(DATA)) == DATA
+        assert mount.readers[Reach.PUBLIC].read(TIF, 0, len(DATA), len(DATA)) == DATA
     after = json.loads(cat(mount, "/.stac/stats.json"))["blocks"]
     assert (before["fetched"], before["hits"]) == (0, 0)
     assert (after["fetched"], after["hits"]) == (1, 1)

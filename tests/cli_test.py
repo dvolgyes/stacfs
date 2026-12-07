@@ -21,6 +21,7 @@ from stacfs.auth.cdse import Cdse
 from stacfs.auth.header import Header
 from stacfs.auth.sas import Sas
 from stacfs.auth.sources import PASSWORD, USER
+from stacfs.cli import build as building
 from stacfs.cli import launch as launching
 from stacfs.cli import main as entry
 from stacfs.cli.credentials import BLOBS, DOWNLOAD, credentials
@@ -41,6 +42,7 @@ from stacfs.errors import StacError
 from stacfs.fs.stacfs import Stacfs
 from stacfs.invalid import Invalid
 from stacfs.net.fetcher import Fetcher
+from stacfs.net.reach import Reach
 from stacfs.net.sender import Sender
 from stacfs.nodes.packed import Packed
 from stacfs.nodes.source import Source
@@ -242,7 +244,7 @@ def test_sources_read_cdse_data_through_https_alternates(tmp_path: Path) -> None
         BUILTINS["cdse"],
         BUILTINS["mpc"],
         BUILTINS["nbs"],
-        Spec("own", "https://x.example/c.json"),
+        Spec("own", "https://x.example/c.json", reach=Reach.LOOPBACK),
     )
     rule = Rule(re.compile("B04"), "red.{ext}")
     lister = tree(lambda _: {"result": []}, ttl=1.0)
@@ -253,7 +255,7 @@ def test_sources_read_cdse_data_through_https_alternates(tmp_path: Path) -> None
     )
     found = sources(
         specs,
-        fetcher,
+        {Reach.PUBLIC: fetcher, Reach.LOOPBACK: fetcher},
         Limits(),
         ErrorLog(),
         zips=True,
@@ -261,13 +263,13 @@ def test_sources_read_cdse_data_through_https_alternates(tmp_path: Path) -> None
         packed=Packed(lister, unzip),
     )
     assert {
-        n: (s.alternate, s.zips, s.rules, s.packed.tree, s.packed.unzip)
+        n: (s.alternate, s.zips, s.rules, s.packed.tree, s.packed.unzip, s.spec.reach)
         for n, s in found.items()
     } == {
-        "copernicus_dataspace": ("https", True, (rule,), lister, None),
-        "ms_planetary_computer": (None, False, (rule,), None, None),
-        "met_nbs": (None, False, (rule,), None, unzip),
-        "own": (None, False, (rule,), None, None),
+        "copernicus_dataspace": ("https", True, (rule,), lister, None, Reach.PUBLIC),
+        "ms_planetary_computer": (None, False, (rule,), None, None, Reach.PUBLIC),
+        "met_nbs": (None, False, (rule,), None, unzip, Reach.PUBLIC),
+        "own": (None, False, (rule,), None, None, Reach.LOOPBACK),
     }
 
 
@@ -360,6 +362,7 @@ def launched(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Launched:
     work.mkdir()
     monkeypatch.chdir(work)
     monkeypatch.setattr(entry, "launch", found)
+    monkeypatch.setattr(building, "lookup", lambda host: ["8.8.8.8"])
     monkeypatch.delenv(USER, raising=False)
     monkeypatch.delenv(PASSWORD, raising=False)
     return found
@@ -372,6 +375,42 @@ def run(tmp_path: Path, *args: str) -> tuple[int, str]:
         entry.main, [str(point), "-C", str(tmp_path / "cache"), *args]
     )
     return result.exit_code, result.output
+
+
+@pytest.mark.parametrize(
+    ("target", "reason"),
+    [
+        ("https://nowhere.example/", "provider own: nowhere.example does not resolve"),
+        ("http://own.example/", "http is only for loopback and private roots"),
+        ("ftp://own.example/", "provider own: unsupported scheme ftp"),
+    ],
+)
+def test_main_refuses_a_root_it_cannot_use(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    launched: Launched,
+    target: str,
+    reason: str,
+) -> None:
+    monkeypatch.setattr(
+        building,
+        "lookup",
+        lambda host: [] if host == "nowhere.example" else ["8.8.8.8"],
+    )
+    code, output = run(
+        tmp_path, "--no-provider-mpc", "--no-provider-nbs", "-m", f"own={target}"
+    )
+    assert code == 1
+    assert reason in output
+    assert not launched.calls
+
+
+def test_main_mounts_a_private_root_over_http(
+    tmp_path: Path, launched: Launched
+) -> None:
+    code, output = run(tmp_path, "-m", "nas=http://192.168.1.5/catalog.json")
+    assert code == 0, output
+    assert launched.calls
 
 
 def test_main_mounts_with_defaults(tmp_path: Path, launched: Launched) -> None:

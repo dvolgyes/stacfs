@@ -13,9 +13,8 @@ from stacfs.config.model import Config
 from stacfs.config.settings import KEYS, settings
 from stacfs.invalid import Invalid
 
-_SECTIONS = frozenset(
-    {"credentials", "providers", "allow_private_hosts", "asset_names", "asset_bands"}
-)
+_SECTIONS = frozenset({"credentials", "providers", "asset_names", "asset_bands"})
+_REMOVED = "allow_private_hosts"
 
 
 def load(text: str, env: Mapping[str, str]) -> Config | Invalid:
@@ -42,6 +41,11 @@ def load(text: str, env: Mapping[str, str]) -> Config | Invalid:
         return doc
     if not isinstance(doc, dict):
         return Invalid("config: the top level must be a mapping")
+    if _REMOVED in doc:
+        return Invalid(
+            f"config: {_REMOVED} was removed; a provider reaches private and "
+            "loopback addresses when its root does (§9.3)"
+        )
     unknown = sorted(
         str(key) for key in doc if key not in KEYS and key not in _SECTIONS
     )
@@ -54,7 +58,6 @@ def _build(doc: dict[str, object]) -> Config | Invalid:
     found = settings(doc)
     entries = credentials(doc.get("credentials", []))
     mapped = _providers(doc.get("providers", []))
-    hosts = doc.get("allow_private_hosts", [])
     rules = assets(doc)
     if isinstance(found, Invalid):
         return found
@@ -64,10 +67,7 @@ def _build(doc: dict[str, object]) -> Config | Invalid:
         return mapped
     if isinstance(rules, Invalid):
         return rules
-    if not isinstance(hosts, list) or not all(isinstance(h, str) and h for h in hosts):
-        return Invalid("config: allow_private_hosts must be a list of host names")
-    private = frozenset(str(h).lower() for h in hosts)
-    return Config(found[0], found[1], entries, mapped, private, *rules)
+    return Config(found[0], found[1], entries, mapped, *rules)
 
 
 def _providers(value: object) -> tuple[Mapped, ...] | Invalid:

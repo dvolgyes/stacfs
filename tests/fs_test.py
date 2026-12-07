@@ -3,6 +3,7 @@
 import os
 import stat as st
 from collections.abc import Callable
+from dataclasses import replace
 from errno import EACCES, EBADF, EINVAL, EIO, EISDIR, ENOENT, ENOTDIR, EROFS
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from stacfs.fs.ino import FLOOR, ino
 from stacfs.fs.stacfs import Stacfs
 from stacfs.invalid import Invalid
 from stacfs.net.measure import Measure
+from stacfs.net.reach import Reach
 from stacfs.net.sink import Sink
 from stacfs.net.window import Window
 from stacfs.nodes.mount import Mount
@@ -122,6 +124,22 @@ def test_reads(ops: Stacfs) -> None:
     assert read(ops, TIF, 100, len(DATA) + 5) == b""
     assert read(ops, "/llms.txt", 5, 2) == b"guide"
     assert read(ops, f"{ITEM}/properties/eo:cloud_cover", 64, 0) == b"12.4\n"
+
+
+def test_a_data_file_reads_through_the_reader_of_its_provider_category(
+    tmp_path: Path,
+) -> None:
+    mount = make(tmp_path)
+    cdse = mount.sources["cdse"]
+    local = replace(cdse, spec=replace(cdse.spec, reach=Reach.LOOPBACK))
+    ops = build(
+        replace(
+            mount,
+            sources={**mount.sources, "cdse": local},
+            readers={Reach.LOOPBACK: mount.readers[Reach.PUBLIC]},
+        )
+    )
+    assert read(ops, TIF, 100, 70_000) == DATA[70_000:70_100]
 
 
 class Long(Remote):

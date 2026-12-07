@@ -82,6 +82,12 @@ Item IDs in the examples are illustrative; list a directory to see real ones.
 - A provider is either a STAC API or a static catalog.
   A static catalog lists every collection reachable through its child links, at any depth, as one flat list.
   A static root that is a single Collection is a provider with exactly one collection.
+- Which links a provider can follow depends on where its root is:
+  - A provider with a public root follows `https` links to public hosts only.
+  - A provider whose root is on a private network (`10.x`, `172.16.x` to `172.31.x`, `192.168.x`, IPv6 `fc00::/7`) also follows links to private hosts, and `http` links to private hosts.
+  - A provider whose root is on this machine (`127.x`, `0.0.0.0`, `::1`, or a local file) also follows links to this machine, by `http` or `https`.
+  - No provider follows `file`, `ftp`, or other links, or links to link-local addresses such as `169.254.169.254`.
+  - A refused link fails the read or listing that needs it with `EACCES`, and the reason goes to `/.stac/errors.log`.
 - Two providers can hold the same acquisition under different item IDs.
   For example, Planetary Computer `S2B_MSIL2A_20260614T101559_R065_T33UUU_20260614T122401` and Copernicus Data Space `S2B_MSIL2A_20260614T101559_N0512_R065_T33UUU_20260614T122401` are one scene.
 

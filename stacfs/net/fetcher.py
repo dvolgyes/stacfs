@@ -80,6 +80,7 @@ class Fetcher:
         *,
         sleep: Callable[[float], None] = time.sleep,
         spill: Spill | None = None,
+        hosts: Hosts | None = None,
     ) -> None:
         """Create the fetcher.
 
@@ -91,10 +92,12 @@ class Fetcher:
             spill: Takes the whole body of a range read that the server
                 answers with the object, and the small body of a plain GET
                 that states a size; ``None`` leaves them unread.
+            hosts: The per-host limits, to share them with the fetchers of
+                other provider categories (§9.3); ``None`` creates them.
         """
         self._credentials = credentials
         self._net = net
-        self._hosts = Hosts(net.connections, net.hosts)
+        self._hosts = hosts or Hosts(net.connections, net.hosts)
         self._cloud = Cloud(client)
         self._relay = Relay()
         self._sender = Sender(client, net, sleep)

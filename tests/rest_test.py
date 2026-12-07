@@ -9,7 +9,7 @@ import pytest
 
 from stacfs.config.net import Net
 from stacfs.net.fetcher import Fetcher
-from stacfs.net.guard import Guard
+from stacfs.net.reach import Reach
 from stacfs.net.transport import Guarded
 from stacfs.net.window import Window
 
@@ -72,7 +72,7 @@ def server() -> Iterator[Counted]:
 
 @pytest.fixture
 def fetcher() -> Iterator[Fetcher]:
-    with httpx2.Client(transport=Guarded(Guard(frozenset({"127.0.0.1"})))) as client:
+    with httpx2.Client(transport=Guarded(Reach.LOOPBACK)) as client:
         yield Fetcher(client, (), Net(retries=0))
 
 

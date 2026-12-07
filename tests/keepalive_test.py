@@ -9,7 +9,7 @@ import httpcore2._sync.http11
 import httpx2
 import pytest
 
-from stacfs.net.guard import Guard
+from stacfs.net.reach import Reach
 from stacfs.net.transport import Guarded
 
 
@@ -56,7 +56,7 @@ def test_an_idle_connection_is_reused_for_90_s(
         httpcore2._sync.http11, "time", SimpleNamespace(monotonic=lambda: now[0])
     )
     url = f"http://127.0.0.1:{server.server_address[1]}/"
-    with httpx2.Client(transport=Guarded(Guard(frozenset({"127.0.0.1"})))) as client:
+    with httpx2.Client(transport=Guarded(Reach.LOOPBACK)) as client:
         assert client.get(url).content == b"ok"
         now[0] += idle
         assert client.get(url).content == b"ok"

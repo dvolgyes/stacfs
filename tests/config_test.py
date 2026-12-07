@@ -179,9 +179,12 @@ def test_yaml_error_does_not_quote_the_document() -> None:
 def test_providers() -> None:
     cfg = ok("providers: [{name: usgs, target: 'https://stac.example/api'}]")
     assert cfg.providers == (Mapped("usgs", "https://stac.example/api"),)
-    assert ok("allow_private_hosts: [Stac.Internal]").private == frozenset(
-        {"stac.internal"}
-    )
+
+
+def test_allow_private_hosts_is_refused_with_its_replacement() -> None:
+    reason = refused("allow_private_hosts: [stac.internal]")
+    assert "allow_private_hosts was removed" in reason
+    assert "root" in reason
 
 
 @pytest.mark.parametrize(
@@ -213,7 +216,6 @@ credentials:
     auth: {{type: planetary_computer, subscription_key: '${{PCKEY}}'}}
 providers:
   - {{name: own, target: 'https://user:{SECRET}@stac.example/api?key={SECRET}&page=2'}}
-allow_private_hosts: [b.internal, a.internal]
 """
     )
     shown = view(cfg)
@@ -232,7 +234,7 @@ allow_private_hosts: [b.internal, a.internal]
     assert shown["providers"] == [
         {"name": "own", "target": "https://stac.example/api?key=REDACTED&page=REDACTED"}
     ]
-    assert shown["allow_private_hosts"] == ["a.internal", "b.internal"]
+    assert "allow_private_hosts" not in shown
     assert json.loads(text)["limits"]["search"]["pages"] == 9999
     assert json.loads(text)["net"]["hosts"] == {"download.dataspace.copernicus.eu": 4}
 

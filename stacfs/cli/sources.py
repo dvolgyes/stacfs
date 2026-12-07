@@ -1,5 +1,6 @@
 """The run-time providers of a mount, each behind the object cache (§3.1, §13)."""
 
+from collections.abc import Mapping
 from dataclasses import replace
 from functools import partial
 
@@ -12,6 +13,7 @@ from stacfs.backends.static import Static
 from stacfs.config.limits import Limits
 from stacfs.errorlog import ErrorLog
 from stacfs.net.fetcher import Fetcher
+from stacfs.net.reach import Reach
 from stacfs.nodes.packed import Packed
 from stacfs.nodes.source import Source
 from stacfs.providers.builtins import BUILTINS
@@ -21,7 +23,7 @@ from stacfs.vrt.fill import Fill
 
 def sources(
     specs: tuple[Spec, ...],
-    fetcher: Fetcher,
+    fetchers: Mapping[Reach, Fetcher],
     limits: Limits,
     log: ErrorLog,
     *,
@@ -40,7 +42,7 @@ def sources(
 
     Args:
         specs: The enabled providers.
-        fetcher: Sends every request.
+        fetchers: The fetcher of each provider category (§9.3).
         limits: Cache lifetimes and scan limits.
         log: The error log of the mount.
         zips: Whether the Copernicus Data Space shows on-demand zips.
@@ -60,7 +62,10 @@ def sources(
     return {
         spec.name: Source(
             replace(spec, bands=(*bands, *spec.bands)),
-            Cached(_backend(spec, fetcher, limits, log), limits.lifetimes),
+            Cached(
+                _backend(spec, fetchers[spec.reach], limits, log),
+                limits.lifetimes,
+            ),
             "https" if spec == cdse else None,
             zips=zips and spec == cdse,
             rules=rules,

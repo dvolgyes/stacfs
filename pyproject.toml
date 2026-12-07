@@ -55,6 +55,9 @@ dev = [
 requires = ["uv_build>=0.11.25,<0.12.0"]
 build-backend = "uv_build"
 
+[tool.deptry]
+exclude = ["venv", "\\.venv", "\\.direnv", "tests", "\\.git", "setup\\.py", "stacfs/_vendor"]
+
 [tool.pydoclint]
 style = "google"
 allow-init-docstring = true

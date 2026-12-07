@@ -349,6 +349,7 @@ class Launched:
     ) -> None:
         self.calls.append((ops, mountpoint, foreground, debug))
         logger.info("serving")
+        logger.debug("detail")
 
 
 def blob(ops: Stacfs, path: str) -> bytes:
@@ -466,6 +467,34 @@ def test_main_logs_to_the_display_only_until_it_detaches(
     assert all(word in output for word in shown)
     assert not any(word in output for word in hidden)
     assert "serving" in logfile.read_text()
+
+
+def test_main_logs_the_mount_and_each_provider_at_info(
+    tmp_path: Path, launched: Launched
+) -> None:
+    logfile = tmp_path / "stacfs.log"
+    hidden = [f"--no-provider-{flag}" for flag in BUILTINS]
+    target = "https://own.example/catalog.json?key=SECRET"
+    code, output = run(tmp_path, *hidden, "-m", f"own={target}", "-l", str(logfile))
+    assert code == 0, output
+    found = [
+        (head.split("|")[1].strip(), text)
+        for head, _, text in (line.partition(" - ") for line in logfile.open())
+    ]
+    assert found[:2] == [
+        ("INFO", f"mounting at {tmp_path / 'mnt'}\n"),
+        ("INFO", "provider own: https://own.example/catalog.json?key=REDACTED\n"),
+    ]
+    assert ("INFO", "serving\n") in found
+    assert all(level != "DEBUG" for level, _ in found)
+
+
+def test_open_is_a_debug_line(tmp_path: Path, records: list[tuple[str, str]]) -> None:
+    plan = plan_of(tmp_path, disabled=frozenset(BUILTINS))
+    assert isinstance(plan, Plan)
+    with ExitStack() as stack:
+        blob(entry.build(plan, tmp_path, stack), "/llms.txt")
+    assert ("DEBUG", "open /llms.txt") in records
 
 
 @pytest.mark.parametrize(

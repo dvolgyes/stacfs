@@ -18,6 +18,7 @@ from stacfs.disk.checked import checked
 from stacfs.disk.home import home
 from stacfs.disk.workdir import Workdir
 from stacfs.invalid import Invalid
+from stacfs.net.redact import redact
 from stacfs.providers.builtins import BUILTINS
 
 LEVELS = ("TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL")
@@ -32,6 +33,10 @@ def _providers[F: Callable[..., None]](command: F) -> F:
         )
         command = option(command)
     return command
+
+
+def _shown(target: str | Path) -> str:
+    return redact(target) if isinstance(target, str) else str(target)
 
 
 @click.command(
@@ -132,8 +137,9 @@ def main(ctx: click.Context, *, mountpoint: Path, **options: Unpack[Options]) ->
         for gone in work.sweep():
             logger.info("removed the cache of an ended mount: {}", gone)
         ops = build(plan, work.path, stack)
-        names = ", ".join(spec.name for spec in plan.specs)
-        logger.info("mounting {} at {}", names, mountpoint)
+        logger.info("mounting at {}", mountpoint)
+        for spec in plan.specs:
+            logger.info("provider {}: {}", spec.name, _shown(spec.target))
         if not options["foreground"]:
             logger.info(
                 "running in the background; -f/--foreground keeps it in the foreground"

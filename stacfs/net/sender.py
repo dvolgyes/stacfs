@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from errno import EIO
 
 import httpx2
+from loguru import logger
 
 from stacfs.config.net import Net
 from stacfs.errors import StacError
@@ -44,6 +45,8 @@ class Sender:
             StacError: ``EIO`` when the last attempt fails to connect; the
                 transport exception is not chained, as its text holds the URL.
         """
+        shown = f"{request.method} {bare(url)}"
+        logger.debug("{} {}", shown, request.headers.get("range", ""))
         attempt = 0
         while True:
             attempt += 1
@@ -53,12 +56,9 @@ class Sender:
                 resp = self.client.send(request, stream=True)
             except httpx2.TransportError as exc:
                 if last:
-                    raise StacError(
-                        EIO, f"{request.method} {bare(url)}: {type(exc).__name__}"
-                    ) from None
-                self.sleep(
-                    wait(attempt, None, limit=self.net.retry_after, now=now) or 0.0
-                )
+                    raise StacError(EIO, f"{shown}: {type(exc).__name__}") from None
+                delay = wait(attempt, None, limit=self.net.retry_after, now=now) or 0.0
+                self._retry(shown, type(exc).__name__, attempt, delay)
                 continue
             after = resp.headers.get("retry-after")
             delay = (
@@ -69,4 +69,15 @@ class Sender:
             if resp.status_code not in RETRY or delay is None:
                 return resp
             drain(resp)
-            self.sleep(delay)
+            self._retry(shown, f"HTTP {resp.status_code}", attempt, delay)
+
+    def _retry(self, shown: str, why: str, attempt: int, delay: float) -> None:
+        logger.warning(
+            "{}: {}; retry {} of {} in {:.1f} s",
+            shown,
+            why,
+            attempt,
+            self.net.retries,
+            delay,
+        )
+        self.sleep(delay)

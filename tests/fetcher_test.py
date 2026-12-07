@@ -159,6 +159,28 @@ def test_transport_errors_retry_and_hide_the_url_query() -> None:
     assert len(server.seen) == 2
 
 
+def test_a_retry_is_a_warning_and_each_request_a_debug_line(
+    records: list[tuple[str, str]],
+) -> None:
+    def slow(req: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ReadTimeout(f"no reply from {req.url}", request=req)
+
+    replies = [slow, reply(503), reply(200, json={})]
+    f, _ = fetcher(lambda req: replies.pop(0)(req))
+    f.json(f"{A}/x?sig=SECRET")
+    assert all("SECRET" not in text for _, text in records)
+    warned = [text for level, text in records if level == "WARNING"]
+    assert len(warned) == 2
+    assert "ReadTimeout" in warned[0]
+    assert "HTTP 503" in warned[1]
+    assert [level for level, text in records if f"GET {A}/x" in text] == [
+        "DEBUG",
+        "WARNING",
+        "WARNING",
+    ]
+    assert sum(level == "DEBUG" for level, _ in records) == 1
+
+
 def test_credentials_are_matched_on_each_hop() -> None:
     def hop(req: httpx2.Request) -> httpx2.Response:
         if req.url.host == "a.example":

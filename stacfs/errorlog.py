@@ -6,6 +6,8 @@ import re
 import time
 from collections.abc import Iterable
 
+from loguru import logger
+
 from stacfs.clean import clean
 from stacfs.journal import Journal
 from stacfs.net.redact import redact
@@ -54,7 +56,7 @@ class ErrorLog:
         self._names = frozenset(self._providers)
 
     def add(self, path: str, message: str, *, code: int | None = None) -> None:
-        """Record an error.
+        """Record an error, and log it: an error with ``code``, else a warning.
 
         Args:
             path: Mount path or subject of the error.
@@ -69,6 +71,10 @@ class ErrorLog:
             "errno": None if code is None else errno.errorcode.get(code),
             "message": _safe(message),
         }
+        if code is None:
+            logger.warning("{path}: {message}", **found)
+        else:
+            logger.error("{path}: {message} ({errno})", **found)
         line = json.dumps(found).encode() + b"\n"
         self._lines.append(line)
         if name is not None:

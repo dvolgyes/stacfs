@@ -48,6 +48,18 @@ def test_an_error_without_errno_has_null() -> None:
     assert lines(log, "mpc")[0]["errno"] is None
 
 
+def test_a_failure_is_logged_as_an_error_and_a_note_as_a_warning(
+    records: list[tuple[str, str]],
+) -> None:
+    log = ErrorLog(providers=PROVIDERS)
+    log.add("/mpc/c/i/B04.tif", f"GET https://a.example/b?sig={WORD}", code=EIO)
+    log.add("/mpc", "a note")
+    assert records == [
+        ("ERROR", "/mpc/c/i/B04.tif: GET https://a.example/b?sig=REDACTED (EIO)"),
+        ("WARNING", "/mpc: a note"),
+    ]
+
+
 def test_a_name_that_is_not_a_provider_keeps_no_status() -> None:
     log = ErrorLog(providers=PROVIDERS)
     log.add("/nope/x", "m")

@@ -7,6 +7,8 @@ from pathlib import PurePosixPath
 from stat import S_IFDIR, S_IFREG
 from typing import ClassVar
 
+from loguru import logger
+
 from stacfs._vendor.mfusepy import FuseOSError
 from stacfs.fs.commit import commit
 from stacfs.fs.device import Device
@@ -205,6 +207,7 @@ class Stacfs(Surface, Device):
                 directory, ``EINVAL`` for a symlink, ``EIO`` when the check
                 of a VRT refuses its data files; the errno of the lookup.
         """
+        logger.debug("open {}", path)
         with Guard(self._mount.log, path):
             if flags & os.O_ACCMODE != os.O_RDONLY:
                 return self._draft(path, flags)

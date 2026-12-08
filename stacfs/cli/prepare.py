@@ -27,8 +27,9 @@ def prepare(
 ) -> Plan | Invalid:
     """Return the plan of a mount, or why the mount stops.
 
-    The CDSE account is looked up only when its provider is enabled, in
-    ``login``, ``env``, ``.env.local``, then ``.env`` of ``cwd``.
+    A ``${NAME}`` of the config takes its value from ``env``, ``.env.local``,
+    then ``.env`` of ``cwd``. The CDSE account is looked up only when its
+    provider is enabled, in ``login``, then in the same three sources.
 
     Args:
         config: The config file, if given.
@@ -42,7 +43,9 @@ def prepare(
     Returns:
         The plan, or the reason the mount stops.
     """
-    settings = Config() if config is None else load(config.read_text(), env)
+    files = (envfile(cwd / ".env.local"), envfile(cwd / ".env"))
+    names = {**files[1], **files[0], **env}
+    settings = Config() if config is None else load(config.read_text(), names)
     if isinstance(settings, Invalid):
         return Invalid(f"{config}: {settings.reason}")
     if config is not None:
@@ -57,7 +60,6 @@ def prepare(
         return specs
     found = None
     if BUILTINS["cdse"] in specs:
-        files = (envfile(cwd / ".env.local"), envfile(cwd / ".env"))
         found = account(*login, (env, *files))
     if isinstance(found, Invalid):
         return found

@@ -101,14 +101,12 @@ def plan_of(
     )
 
 
-def test_envfile_reads_only_the_login_names_literally(
-    tmp_path: Path, lines: list[str]
-) -> None:
+def test_envfile_reads_each_value_literally(tmp_path: Path, lines: list[str]) -> None:
     path = tmp_path / ".env"
     assert envfile(path) == {}
-    path.write_text(f"{USER}=me\n{PASSWORD}=${{HOME}}x\nOTHER=1\n")
+    path.write_text(f"{USER}=me\n{PASSWORD}=${{HOME}}x\nOTHER=1\nBARE\n")
     path.chmod(0o600)
-    assert envfile(path) == {USER: "me", PASSWORD: "${HOME}x"}
+    assert envfile(path) == {USER: "me", PASSWORD: "${HOME}x", "OTHER": "1"}
     assert not lines
     path.chmod(0o640)
     envfile(path)
@@ -188,6 +186,34 @@ def test_login_precedence(tmp_path: Path) -> None:
     plan = plan_of(tmp_path, env=env, login=("cli", None))
     assert isinstance(plan, Plan)
     assert plan.account == Account("cli", "env")
+
+
+def test_env_files_give_config_values_after_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = tmp_path / "c.yaml"
+    config.write_text(
+        "credentials:\n"
+        "  - match: https://a.example/\n"
+        "    auth: {type: header, header: '${A}${B}${C}', value: v}\n"
+    )
+    (tmp_path / ".env").write_text("A=file\nB=file\nC=file\n")
+    (tmp_path / ".env.local").write_text("A=local\nB=local\n")
+    monkeypatch.delenv("C", raising=False)
+    plan = plan_of(tmp_path, config=config, env={"A": "env"})
+    assert isinstance(plan, Plan)
+    [found] = plan.config.credentials
+    assert found.auth == Header("envlocalfile", "v")
+    assert "C" not in os.environ
+
+
+def test_a_config_name_that_no_source_has_stops_the_mount(tmp_path: Path) -> None:
+    config = tmp_path / "c.yaml"
+    config.write_text("default_limit: '${NOWHERE}'\n")
+    (tmp_path / ".env").write_text("OTHER=1\n")
+    found = plan_of(tmp_path, config=config)
+    assert isinstance(found, Invalid)
+    assert "NOWHERE is not set" in found.reason
 
 
 def test_login_is_ignored_without_its_provider(tmp_path: Path) -> None:

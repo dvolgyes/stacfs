@@ -1,4 +1,4 @@
-"""The CDSE login values of one ``.env`` file (D30)."""
+"""The values of one ``.env`` file (D30, §9.5)."""
 
 import stat
 from collections.abc import Mapping
@@ -7,25 +7,23 @@ from pathlib import Path
 from dotenv import dotenv_values
 from loguru import logger
 
-from stacfs.auth.sources import PASSWORD, USER
 
-
-def envfile(path: Path) -> Mapping[str, str | None]:
-    """Return ``CDSE_USERNAME`` and ``CDSE_PASSWORD`` from ``path``, when it exists.
+def envfile(path: Path) -> Mapping[str, str]:
+    """Return the values that ``path`` sets, when it exists.
 
     The file is parsed, never executed or sourced, and nothing is exported;
-    other names are ignored. A file that group or other users can read gives
-    a warning.
+    a value is taken as written, without substitution. A file that group or
+    other users can read gives a warning.
 
     Args:
         path: The ``.env`` file.
 
     Returns:
-        The values of the two names that the file sets.
+        The names that have a value, with their values.
     """
     if not path.is_file():
         return {}
     if path.stat().st_mode & (stat.S_IRGRP | stat.S_IROTH):
         logger.warning("{} can be read by other users", path)
     values = dotenv_values(path, interpolate=False)
-    return {name: values[name] for name in (USER, PASSWORD) if name in values}
+    return {name: value for name, value in values.items() if value is not None}

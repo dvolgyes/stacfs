@@ -1250,7 +1250,7 @@ stacfs logs in with the account's username and password, and reads data through 
 | Item | Rule |
 | -- | -- |
 | Sources | Per value, the first source that has it: `--cdse-user` / `--cdse-pass`, then the process environment (`CDSE_USERNAME`, `CDSE_PASSWORD`), then `.env.local`, then `.env`. |
-| `.env` files | Read from the working directory at mount start. Parsed with `python-dotenv` (`dotenv_values`; PyPI 1.2.4, BSD-3-Clause, released 2026-10-01; checked 2026-12-05), never executed or sourced. Only `CDSE_USERNAME` and `CDSE_PASSWORD` are read; other names are ignored and are not exported. A file that group or other users can read gives a warning on stderr. |
+| `.env` files | Read from the working directory at mount start. Parsed with `python-dotenv` (`dotenv_values`; PyPI 1.2.4, BSD-3-Clause, released 2026-10-01; checked 2026-12-05), never executed or sourced. The login reads `CDSE_USERNAME` and `CDSE_PASSWORD`; the config file reads the names of its `${NAME}` references (§9.5). No name is exported. A file that group or other users can read gives a warning on stderr. |
 | Missing values | Only one of the two values → the mount stops with an error that names the missing option or variable. Neither value → no login; data reads of `copernicus_dataspace` fail with `EACCES`, and `access` says "CDSE login not configured". |
 | Login | OpenID Connect password grant: `POST https://identity.dataspace.copernicus.eu/auth/realms/CDSE/protocol/openid-connect/token` with `client_id=cdse-public`. TLS verification on; redirects not followed. The first login happens at mount when the provider is enabled and both values are present. A failure gives a warning, and the mount continues with catalog access. |
 | Refresh | The access token is replaced `token_refresh_margin_seconds` before `expires_in` with the refresh grant, in the background (§9.2 early renewal). When the refresh token has expired or the refresh fails, stacfs logs in again with the password, in the request that needs the token. One background refresh is in flight at a time. |
@@ -1421,7 +1421,9 @@ Requirements on any transport, observed on real providers (§19.1):
 ### 9.5 Secrets
 
 - `${ENV_VAR}` substitution happens at config load.
-  A variable that is not set refuses the config with the variable's name; refusals never quote a config value.
+  The value comes from the first source that has the name: the process environment, then `.env.local`, then `.env` of the working directory (the files of D30).
+  A value is taken as written; a `${…}` inside it is not substituted again.
+  A variable that no source has refuses the config with the variable's name; refusals never quote a config value.
 - The repr of a credential hides its secret fields (header value, storage options, subscription key, command arguments, and command tokens).
 - `/.stac/config.json` and logs redact auth fields, URL user info, and query-parameter values.
 - Transport errors name the URL without its query and fragment, and the failure as an HTTP status or exception type.

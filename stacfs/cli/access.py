@@ -34,7 +34,8 @@ _OTHER = (
     "Other providers (--map, or the config file) get a credentials entry of"
     " the config file per URL prefix: type header, command, aws_profile,"
     " storage, or planetary_computer. ${NAME} in the config file takes its"
-    " value from the environment."
+    " value from the environment, .env.local, or .env of the working"
+    " directory; the first one found is used."
 )
 _WIDTH = 76
 

@@ -110,6 +110,7 @@ result_ttl_seconds: 300
 tsv_columns: [eo:cloud_cover, platform, gsd, proj:code]
 ```
 
+`${NAME}` takes its value from the environment, then from `.env.local`, then from `.env` of the working directory.
 A credential goes only to URLs under its `match` prefix, never to another origin, and never over plain `http`.
 `type: command` runs a command from the config (an argument list, without a shell) that prints a token, for example `[/usr/bin/gcloud, auth, print-access-token]`; [DESIGN.md §9.2](DESIGN.md#92-credentials-d7) gives the output format and the renewal rules.
 `/.stac/config.json` shows the settings in effect, without secrets.

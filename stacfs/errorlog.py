@@ -14,6 +14,7 @@ from stacfs.net.redact import redact
 from stacfs.paths.owner import owner
 from stacfs.snapshot import Snapshot
 
+KEPT = "kept"
 URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s\"'<>]+")
 
 
@@ -65,26 +66,42 @@ class ErrorLog:
         """
         name = owner(path, self._names)
         found = {
-            "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "time": _now(),
             "provider": name,
             "path": _safe(path),
             "errno": None if code is None else errno.errorcode.get(code),
             "message": _safe(message),
         }
+        kept = logger.bind(**{KEPT: True})
         if code is None:
-            logger.warning("{path}: {message}", **found)
+            kept.warning("{path}: {message}", **found)
         else:
-            logger.error("{path}: {message} ({errno})", **found)
+            kept.error("{path}: {message} ({errno})", **found)
         line = json.dumps(found).encode() + b"\n"
         self._lines.append(line)
         if name is not None:
             self._providers[name].append(line)
 
+    def note(self, message: str) -> None:
+        """Record a warning or error that names no mount path, without logging it.
+
+        Args:
+            message: The text; a retry of a request, for example.
+        """
+        found = {
+            "time": _now(),
+            "provider": None,
+            "path": None,
+            "errno": None,
+            "message": _safe(message),
+        }
+        self._lines.append(json.dumps(found).encode() + b"\n")
+
     def lines(self) -> Snapshot:
         """Return every kept line of the mount, oldest first.
 
         Each line is an object with ``time`` (UTC), ``provider`` (or
-        ``null``), ``path``, ``errno`` (its symbolic name, or ``null``), and
+        ``null``), ``path`` (``null`` for a note), ``errno`` (its symbolic name, or ``null``), and
         ``message``.
         """
         return self._lines.snapshot()
@@ -99,6 +116,10 @@ class ErrorLog:
             The lines, as :meth:`lines` gives them; empty for an unknown name.
         """
         return self._providers.get(name, self._none).snapshot()
+
+
+def _now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
 def _safe(text: str) -> str:

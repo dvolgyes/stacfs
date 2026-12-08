@@ -608,6 +608,19 @@ def test_main_refuses_a_cache_inside_the_mount(
     assert not launched.calls
 
 
+def test_the_mount_log_keeps_warnings_until_the_mount_ends(tmp_path: Path) -> None:
+    plan = plan_of(tmp_path, disabled=frozenset(BUILTINS))
+    assert isinstance(plan, Plan)
+    with ExitStack() as stack:
+        ops = entry.build(plan, tmp_path, stack)
+        logger.warning("GET https://a.example/b: ReadTimeout; retry 1 of 3 in 0.5 s")
+        logger.info("quiet")
+        [found] = blob(ops, "/.stac/log.jsonl").splitlines()
+        assert json.loads(found)["message"].endswith("retry 1 of 3 in 0.5 s")
+    logger.warning("late")
+    assert len(blob(ops, "/.stac/log.jsonl").splitlines()) == 1
+
+
 def test_destroy_closes_the_mount(tmp_path: Path) -> None:
     plan = plan_of(tmp_path, disabled=frozenset(BUILTINS))
     assert isinstance(plan, Plan)

@@ -36,6 +36,7 @@ from stacfs.providers.builtins import BUILTINS
 from stacfs.results.registry import Results
 from stacfs.search.queries import Queries
 from stacfs.tally import Tally
+from stacfs.watch import watch
 from stacfs.zips.cache import ZipCache
 from stacfs.zips.space import Space
 from stacfs.zips.unzip import Unzip
@@ -83,6 +84,7 @@ def build(plan: Plan, work: Path, stack: ExitStack) -> Stacfs:
         raise click.ClickException(found.reason)
     fetchers, readers = data(made, found, config, work / "spool", stack, tally=tally)
     log = ErrorLog(providers=(s.name for s in specs))
+    stack.callback(logger.remove, watch(log))
     providers = sources(
         specs,
         fetchers,

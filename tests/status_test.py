@@ -6,10 +6,12 @@ from errno import EIO, ENOENT
 from pathlib import Path
 
 import pytest
+from loguru import logger
 
 from stacfs._vendor.mfusepy import FuseOSError
 from stacfs.errorlog import ErrorLog
 from stacfs.fs.stacfs import Stacfs
+from stacfs.watch import watch
 from tests.fakes import make
 
 PROVIDERS = ("mpc", "cdse")
@@ -57,6 +59,33 @@ def test_a_failure_is_logged_as_an_error_and_a_note_as_a_warning(
     assert records == [
         ("ERROR", "/mpc/c/i/B04.tif: GET https://a.example/b?sig=REDACTED (EIO)"),
         ("WARNING", "/mpc: a note"),
+    ]
+
+
+def test_a_note_has_no_path_and_no_credential() -> None:
+    log = ErrorLog(providers=PROVIDERS)
+    log.note(f"GET https://a.example/b?sig={WORD}: ReadTimeout; retry 1 of 3")
+    [found] = lines(log)
+    assert (found["provider"], found["path"], found["errno"]) == (None, None, None)
+    assert WORD not in str(found["message"])
+    assert str(found["message"]).startswith("GET https://a.example/b?sig=REDACTED")
+    assert str(found["message"]).endswith("ReadTimeout; retry 1 of 3")
+    assert bytes(log.status("mpc")) == b""
+
+
+def test_a_watched_log_keeps_each_warning_and_error_once() -> None:
+    log = ErrorLog(providers=PROVIDERS)
+    sink = watch(log)
+    logger.info("quiet")
+    logger.warning("retry {}", 1)
+    logger.error("broken")
+    log.add("/mpc/x", "failed", code=EIO)
+    logger.remove(sink)
+    logger.warning("late")
+    assert [(f["path"], f["message"]) for f in lines(log)] == [
+        (None, "retry 1"),
+        (None, "broken"),
+        ("/mpc/x", "failed"),
     ]
 
 

@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from stacfs.auth.sources import account
-from stacfs.cli.envfile import envfile
+from stacfs.cli.envfiles import envfiles
 from stacfs.cli.plan import Plan
 from stacfs.cli.trust import trust
 from stacfs.config.load import load
@@ -23,6 +23,7 @@ def prepare(
     login: tuple[str | None, str | None],
     zips: bool,
     env: Mapping[str, str],
+    dotenv: bool,
     cwd: Path,
 ) -> Plan | Invalid:
     """Return the plan of a mount, or why the mount stops.
@@ -30,6 +31,7 @@ def prepare(
     A ``${NAME}`` of the config takes its value from ``env``, ``.env.local``,
     then ``.env`` of ``cwd``. The CDSE account is looked up only when its
     provider is enabled, in ``login``, then in the same three sources.
+    Without ``dotenv``, the two files are not opened.
 
     Args:
         config: The config file, if given.
@@ -38,14 +40,14 @@ def prepare(
         login: ``--cdse-user`` and ``--cdse-pass``.
         zips: ``--cdse-zip``.
         env: The process environment.
+        dotenv: Whether ``.env.local`` and ``.env`` are read.
         cwd: The working directory.
 
     Returns:
         The plan, or the reason the mount stops.
     """
-    files = (envfile(cwd / ".env.local"), envfile(cwd / ".env"))
-    names = {**files[1], **files[0], **env}
-    settings = Config() if config is None else load(config.read_text(), names)
+    sources = (env, *envfiles(cwd)) if dotenv else (env,)
+    settings = Config() if config is None else load(config.read_text(), _first(sources))
     if isinstance(settings, Invalid):
         return Invalid(f"{config}: {settings.reason}")
     if config is not None:
@@ -60,10 +62,17 @@ def prepare(
         return specs
     found = None
     if BUILTINS["cdse"] in specs:
-        found = account(*login, (env, *files))
+        found = account(*login, sources)
     if isinstance(found, Invalid):
         return found
     return Plan(settings, specs, found, zips)
+
+
+def _first(sources: tuple[Mapping[str, str], ...]) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for source in reversed(sources):
+        found.update(source)
+    return found
 
 
 def _mapped(text: str) -> Mapped | Invalid:

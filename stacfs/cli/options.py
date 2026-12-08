@@ -1,17 +1,16 @@
 """The named options of the ``stacfs`` command (§3.1)."""
 
 from pathlib import Path
-from typing import TypedDict
+
+from stacfs.cli.copernicus import Copernicus
 
 
-class Options(TypedDict):
+class Options(Copernicus):
     """The values of the named options; the provider flags come separately.
 
     :ivar config: The config file, if any.
     :ivar maps: The ``--map`` values, ``NAME=TARGET``.
-    :ivar cdse_user: The Copernicus Data Space username, if given.
-    :ivar cdse_pass: The Copernicus Data Space password, if given.
-    :ivar cdse_zip: Whether the on-demand product zips are shown.
+    :ivar dot_env: Whether ``.env.local`` and ``.env`` are read.
     :ivar cache_dir: The disk cache directory, if given.
     :ivar foreground: Whether the mount stays in the foreground.
     :ivar debug_fuse: Whether libfuse prints each request.
@@ -21,9 +20,7 @@ class Options(TypedDict):
 
     config: Path | None
     maps: tuple[str, ...]
-    cdse_user: str | None
-    cdse_pass: str | None
-    cdse_zip: bool
+    dot_env: bool
     cache_dir: Path | None
     foreground: bool
     debug_fuse: bool

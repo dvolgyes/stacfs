@@ -35,7 +35,8 @@ _OTHER = (
     " the config file per URL prefix: type header, command, aws_profile,"
     " storage, or planetary_computer. ${NAME} in the config file takes its"
     " value from the environment, .env.local, or .env of the working"
-    " directory; the first one found is used."
+    " directory; the first one found is used. --no-dot-env leaves both files"
+    " unread."
 )
 _WIDTH = 76
 

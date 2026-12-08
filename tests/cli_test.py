@@ -89,6 +89,7 @@ def plan_of(
     login: tuple[str | None, str | None] = (None, None),
     zips: bool = False,
     env: dict[str, str] | None = None,
+    dotenv: bool = True,
 ) -> Plan | Invalid:
     return prepare(
         config=config,
@@ -97,6 +98,7 @@ def plan_of(
         login=login,
         zips=zips,
         env=env or {},
+        dotenv=dotenv,
         cwd=cwd,
     )
 
@@ -214,6 +216,21 @@ def test_a_config_name_that_no_source_has_stops_the_mount(tmp_path: Path) -> Non
     found = plan_of(tmp_path, config=config)
     assert isinstance(found, Invalid)
     assert "NOWHERE is not set" in found.reason
+
+
+def test_no_dot_env_leaves_the_env_files_unread(
+    tmp_path: Path, lines: list[str]
+) -> None:
+    config = tmp_path / "c.yaml"
+    config.write_text("default_limit: '${LIMIT}'\n")
+    (tmp_path / ".env").write_text(f"LIMIT=5\n{USER}=file\n{PASSWORD}=file\n")
+    found = plan_of(tmp_path, config=config, dotenv=False)
+    assert isinstance(found, Invalid)
+    assert "LIMIT is not set" in found.reason
+    plan = plan_of(tmp_path, dotenv=False)
+    assert isinstance(plan, Plan)
+    assert plan.account is None
+    assert not lines
 
 
 def test_login_is_ignored_without_its_provider(tmp_path: Path) -> None:
@@ -405,6 +422,22 @@ def run(tmp_path: Path, *args: str) -> tuple[int, str]:
         entry.main, [str(point), "-C", str(tmp_path / "cache"), *args]
     )
     return result.exit_code, result.output
+
+
+def test_main_passes_no_dot_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("NAMED", raising=False)
+    (tmp_path / ".env").write_text("NAMED=nope\n")
+    config = tmp_path / "c.yaml"
+    config.write_text("default_limit: '${NAMED}'\n")
+    code, output = run(tmp_path, "-c", str(config), "--no-dot-env")
+    assert code == 1
+    assert "NAMED is not set" in output
+    code, output = run(tmp_path, "-c", str(config))
+    assert code == 1
+    assert "NAMED is not set" not in output
 
 
 @pytest.mark.parametrize(

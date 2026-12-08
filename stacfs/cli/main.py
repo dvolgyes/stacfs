@@ -74,6 +74,15 @@ def _shown(target: str | Path) -> str:
     ),
 )
 @click.option(
+    "-e/-E",
+    "--dot-env/--no-dot-env",
+    default=True,
+    help=(
+        "Read .env.local and .env of the working directory for credentials"
+        " and ${NAME} config values, or not (default: read)."
+    ),
+)
+@click.option(
     "-C",
     "--cache-dir",
     type=click.Path(file_okay=False, path_type=Path),
@@ -125,6 +134,7 @@ def main(ctx: click.Context, *, mountpoint: Path, **options: Unpack[Options]) ->
         login=(options["cdse_user"], options["cdse_pass"]),
         zips=options["cdse_zip"],
         env=os.environ,
+        dotenv=options["dot_env"],
         cwd=Path.cwd(),
     )
     if isinstance(plan, Invalid):

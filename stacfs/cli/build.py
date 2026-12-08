@@ -36,13 +36,12 @@ from stacfs.providers.builtins import BUILTINS
 from stacfs.results.registry import Results
 from stacfs.search.queries import Queries
 from stacfs.tally import Tally
-from stacfs.watch import watch
 from stacfs.zips.cache import ZipCache
 from stacfs.zips.space import Space
 from stacfs.zips.unzip import Unzip
 
 
-def build(plan: Plan, work: Path, stack: ExitStack) -> Stacfs:
+def build(plan: Plan, work: Path, stack: ExitStack, log: ErrorLog) -> Stacfs:
     """Create the clients, caches, and providers of a mount.
 
     When the Copernicus Data Space is enabled with an account, the first
@@ -53,6 +52,7 @@ def build(plan: Plan, work: Path, stack: ExitStack) -> Stacfs:
         plan: The checked inputs.
         work: The directory of this mount, for ``spool/`` and ``zips/``.
         stack: Receives what must be closed at unmount.
+        log: The error log of the mount, with a journal per provider.
 
     Returns:
         The FUSE operations; ``destroy`` closes ``stack``.
@@ -83,8 +83,6 @@ def build(plan: Plan, work: Path, stack: ExitStack) -> Stacfs:
     if isinstance(found, Invalid):
         raise click.ClickException(found.reason)
     fetchers, readers = data(made, found, config, work / "spool", stack, tally=tally)
-    log = ErrorLog(providers=(s.name for s in specs))
-    stack.callback(logger.remove, watch(log))
     providers = sources(
         specs,
         fetchers,

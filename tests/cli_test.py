@@ -490,6 +490,20 @@ def test_a_relative_cache_directory_is_emptied_after_libfuse_changes_directory(
     assert not list((tmp_path / "work" / "cache" / "mounts").iterdir())
 
 
+def test_a_warning_from_before_the_mount_is_in_the_mount_log(
+    tmp_path: Path, launched: Launched
+) -> None:
+    env = tmp_path / "work" / ".env"
+    env.write_text("OTHER=1\n")
+    env.chmod(0o644)
+    code, output = run(tmp_path)
+    assert code == 0, output
+    [(ops, _, _, _)] = launched.calls
+    found = [json.loads(line) for line in blob(ops, "/.stac/log.jsonl").splitlines()]
+    assert [f["message"] for f in found] == [f"{env} can be read by other users"]
+    assert found[0]["path"] is None
+
+
 def test_main_mounts_with_defaults(tmp_path: Path, launched: Launched) -> None:
     code, output = run(tmp_path)
     assert code == 0, output
@@ -579,7 +593,7 @@ def test_open_is_a_debug_line(tmp_path: Path, records: list[tuple[str, str]]) ->
     plan = plan_of(tmp_path, disabled=frozenset(BUILTINS))
     assert isinstance(plan, Plan)
     with ExitStack() as stack:
-        blob(entry.build(plan, tmp_path, stack), "/llms.txt")
+        blob(entry.build(plan, tmp_path, stack, ErrorLog()), "/llms.txt")
     assert ("DEBUG", "open /llms.txt") in records
 
 
@@ -608,17 +622,22 @@ def test_main_refuses_a_cache_inside_the_mount(
     assert not launched.calls
 
 
-def test_the_mount_log_keeps_warnings_until_the_mount_ends(tmp_path: Path) -> None:
-    plan = plan_of(tmp_path, disabled=frozenset(BUILTINS))
-    assert isinstance(plan, Plan)
-    with ExitStack() as stack:
-        ops = entry.build(plan, tmp_path, stack)
+def test_the_mount_log_keeps_warnings_until_the_mount_ends(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, launched: Launched
+) -> None:
+    seen: list[Stacfs] = []
+
+    def serving(ops: Stacfs, *_: object, **__: object) -> None:
+        seen.append(ops)
         logger.warning("GET https://a.example/b: ReadTimeout; retry 1 of 3 in 0.5 s")
         logger.info("quiet")
-        [found] = blob(ops, "/.stac/log.jsonl").splitlines()
-        assert json.loads(found)["message"].endswith("retry 1 of 3 in 0.5 s")
+
+    monkeypatch.setattr(entry, "launch", serving)
+    code, output = run(tmp_path)
+    assert code == 0, output
     logger.warning("late")
-    assert len(blob(ops, "/.stac/log.jsonl").splitlines()) == 1
+    [found] = blob(seen[0], "/.stac/log.jsonl").splitlines()
+    assert json.loads(found)["message"].endswith("retry 1 of 3 in 0.5 s")
 
 
 def test_destroy_closes_the_mount(tmp_path: Path) -> None:
@@ -627,7 +646,7 @@ def test_destroy_closes_the_mount(tmp_path: Path) -> None:
     closed: list[str] = []
     with ExitStack() as stack:
         stack.callback(closed.append, "closed")
-        ops = entry.build(plan, tmp_path, stack)
+        ops = entry.build(plan, tmp_path, stack, ErrorLog())
         ops.destroy("/")
         assert closed == ["closed"]
     assert closed == ["closed"]
@@ -641,7 +660,7 @@ def test_launch_passes_the_kernel_options(
     plan = plan_of(tmp_path, disabled=frozenset(BUILTINS))
     assert isinstance(plan, Plan)
     with ExitStack() as stack:
-        ops = entry.build(plan, tmp_path, stack)
+        ops = entry.build(plan, tmp_path, stack, ErrorLog())
         launching.launch(ops, tmp_path, foreground=True, debug=False)
     [(args, kw)] = seen
     assert args == (ops, str(tmp_path))

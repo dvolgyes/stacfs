@@ -1567,6 +1567,7 @@ Result sets report reasons in `status.json` (D11).
 Each line has `time` (UTC), `provider` (or `null`), `path`, `errno` (its symbolic name, or `null` for a note that failed no operation), and `message`.
 `/.stac/log.jsonl` shows every error, the last 1,000,000 lines.
 It also shows each line that the process logs at WARNING or above while the mount runs, such as a retry after a timeout: a note with `path`, `provider`, and `errno` `null`, kept whatever the log level.
+The lines from before the mount log exists, such as a `.env` that other users can read, wait in memory and enter the log with their own times when the mount is built.
 A detached mount without `--logfile` has no other place for these lines, and stacfs writes no log file that was not asked for.
 `/{p}/status.jsonl` shows the errors of the provider `p`, the last 500 lines.
 An error belongs to `p` when its path is below `/{p}/`, also after root query segments (`/?q=…/{p}/…`), or when the provider itself reports it (`/{p}`).

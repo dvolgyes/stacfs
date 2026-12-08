@@ -18,6 +18,8 @@ from stacfs.cli.prepare import prepare
 from stacfs.disk.checked import checked
 from stacfs.disk.home import home
 from stacfs.disk.workdir import Workdir
+from stacfs.early import early
+from stacfs.errorlog import ErrorLog
 from stacfs.invalid import Invalid
 from stacfs.net.redact import redact
 from stacfs.providers.builtins import BUILTINS
@@ -122,6 +124,7 @@ def main(ctx: click.Context, *, mountpoint: Path, **options: Unpack[Options]) ->
         click.ClickException: When a check refuses the mount.
     """
     display = logs(options["logfile"], options["loglevel"])
+    keep = early()
     disabled = frozenset(
         flag
         for flag in BUILTINS
@@ -148,7 +151,9 @@ def main(ctx: click.Context, *, mountpoint: Path, **options: Unpack[Options]) ->
         stack.callback(work.close)
         for gone in work.sweep():
             logger.info("removed the cache of an ended mount: {}", gone)
-        ops = build(plan, work.path, stack)
+        log = ErrorLog(providers=(spec.name for spec in plan.specs))
+        stack.callback(logger.remove, keep(log))
+        ops = build(plan, work.path, stack, log)
         logger.info("mounting at {}", mountpoint)
         for spec in plan.specs:
             logger.info("provider {}: {}", spec.name, _shown(spec.target))

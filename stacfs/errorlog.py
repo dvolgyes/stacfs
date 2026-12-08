@@ -66,7 +66,7 @@ class ErrorLog:
         """
         name = owner(path, self._names)
         found = {
-            "time": _now(),
+            "time": _now(None),
             "provider": name,
             "path": _safe(path),
             "errno": None if code is None else errno.errorcode.get(code),
@@ -82,14 +82,15 @@ class ErrorLog:
         if name is not None:
             self._providers[name].append(line)
 
-    def note(self, message: str) -> None:
+    def note(self, message: str, *, at: float | None = None) -> None:
         """Record a warning or error that names no mount path, without logging it.
 
         Args:
             message: The text; a retry of a request, for example.
+            at: When it happened, in seconds since the epoch; now when ``None``.
         """
         found = {
-            "time": _now(),
+            "time": _now(at),
             "provider": None,
             "path": None,
             "errno": None,
@@ -118,8 +119,8 @@ class ErrorLog:
         return self._providers.get(name, self._none).snapshot()
 
 
-def _now() -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+def _now(at: float | None) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))
 
 
 def _safe(text: str) -> str:

@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 from errno import EIO, ENOENT
 from pathlib import Path
 
@@ -9,6 +10,7 @@ import pytest
 from loguru import logger
 
 from stacfs._vendor.mfusepy import FuseOSError
+from stacfs.early import early
 from stacfs.errorlog import ErrorLog
 from stacfs.fs.stacfs import Stacfs
 from stacfs.watch import watch
@@ -71,6 +73,22 @@ def test_a_note_has_no_path_and_no_credential() -> None:
     assert str(found["message"]).startswith("GET https://a.example/b?sig=REDACTED")
     assert str(found["message"]).endswith("ReadTimeout; retry 1 of 3")
     assert bytes(log.status("mpc")) == b""
+
+
+def test_early_lines_move_to_the_log_once_with_their_times() -> None:
+    keep = early()
+    logger.info("quiet")
+    logger.warning("first")
+    log = ErrorLog(providers=PROVIDERS)
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(0))
+    log.note("old", at=0)
+    sink = keep(log)
+    logger.warning("second")
+    logger.remove(sink)
+    logger.warning("late")
+    assert [f["message"] for f in lines(log)] == ["old", "first", "second"]
+    assert lines(log)[0]["time"] == stamp
+    assert lines(log)[1]["time"] != stamp
 
 
 def test_a_watched_log_keeps_each_warning_and_error_once() -> None:

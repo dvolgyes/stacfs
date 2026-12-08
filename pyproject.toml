@@ -1,6 +1,6 @@
 [project]
 name = "stacfs"
-version = "0.1.1"
+version = "0.1.2"
 description = "Mount STAC catalogs and APIs as a read-only FUSE filesystem"
 readme = "README.md"
 requires-python = ">=3.12"

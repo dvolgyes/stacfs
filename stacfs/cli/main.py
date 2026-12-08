@@ -139,7 +139,7 @@ def main(ctx: click.Context, *, mountpoint: Path, **options: Unpack[Options]) ->
     )
     if isinstance(plan, Invalid):
         raise click.ClickException(plan.reason)
-    root = options["cache_dir"] or home(os.environ, Path.home())
+    root = (options["cache_dir"] or home(os.environ, Path.home())).absolute()
     refused = checked(root, mountpoint)
     if refused is not None:
         raise click.ClickException(refused.reason)

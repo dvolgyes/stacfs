@@ -116,7 +116,7 @@ A credential goes only to URLs under its `match` prefix, never to another origin
 `type: command` runs a command from the config (an argument list, without a shell) that prints a token, for example `[/usr/bin/gcloud, auth, print-access-token]`; [DESIGN.md §9.2](DESIGN.md#92-credentials-d7) gives the output format and the renewal rules.
 `/.stac/config.json` shows the settings in effect, without secrets.
 `asset_bands` gives the band data types of assets whose catalog has none, so that their VRTs can be built; [DESIGN.md §8.5](DESIGN.md#85-vrt-files-d2-option-2) describes it and the check at `open`.
-The disk cache is in `$XDG_CACHE_HOME/stacfs`; `--cache-dir` changes it.
+The disk cache is in `$XDG_CACHE_HOME/stacfs`; `--cache-dir` changes it, and a relative path counts from the directory where you start stacfs.
 
 ## Documentation
 

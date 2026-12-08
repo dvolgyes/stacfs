@@ -476,6 +476,20 @@ def test_main_mounts_a_private_root_over_http(
     assert launched.calls
 
 
+def test_a_relative_cache_directory_is_emptied_after_libfuse_changes_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, launched: Launched
+) -> None:
+    def moved(*_: object, **__: object) -> None:
+        os.chdir("/")
+
+    monkeypatch.setattr(entry, "launch", moved)
+    point = tmp_path / "mnt"
+    point.mkdir()
+    result = CliRunner().invoke(entry.main, [str(point), "-C", "cache"])
+    assert result.exit_code == 0, result.output
+    assert not list((tmp_path / "work" / "cache" / "mounts").iterdir())
+
+
 def test_main_mounts_with_defaults(tmp_path: Path, launched: Launched) -> None:
     code, output = run(tmp_path)
     assert code == 0, output
